@@ -14,6 +14,7 @@ Item {
   property bool hidden: true
   property bool held: false
   property bool ended: false
+  property bool cancelSent: false
   property bool ready: false
   property bool spoke: false
   property bool cue: false
@@ -24,7 +25,8 @@ Item {
   signal stopped()
 
   function send(word) {
-    if (ended) return
+    if (ended || cancelSent) return
+    if (word === "cancel") cancelSent = true
     if (ready) worker.write(word + "\n")
     else pending = pending.concat([word])
   }

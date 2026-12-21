@@ -95,14 +95,23 @@ Item {
     AuthTurn {
       id: session
       executable: "/usr/local/lib/omarchy-auth-turn/bin/auth-turn"
-      onCancelled: {
-        if (root.turn === session && !root.dismissed) root.cancelRequest()
-      }
+      onCancelled: root.cancelSession(session)
       onStopped: {
         root.sessions = root.sessions.filter(s => s !== session)
         session.destroy()
       }
     }
+  }
+
+  function cancelSession(session) {
+    if (session.ended || !session.flow || session.flow.isCompleted || session.cancelSent) return
+    if (turn === session) {
+      if (!dismissed) cancelRequest()
+      return
+    }
+    // A queued flow can expire while a different request owns the card.
+    session.send("cancel")
+    session.flow.cancelAuthenticationRequest()
   }
 
   function startTurn(flow) {

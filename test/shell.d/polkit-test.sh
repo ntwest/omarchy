@@ -325,6 +325,7 @@ const makeScope = () => {
     extractFn('dismissPolkit', false),
     extractFn('beginFlow'),
     extractFn('startTurn'),
+    extractFn('cancelSession'),
     extractFn('cancelRequest'),
     succeededBody,
     cancelledBody,
@@ -333,6 +334,20 @@ const makeScope = () => {
   scope.isDialogVisible = () => vm.runInContext(`(${dialogExpr})`, scope)
   scope.getLabelProgram = () => vm.runInContext(`(${labelProgramExpr})`, scope)
   return scope
+}
+
+{
+  const s = makeScope()
+  const events = []
+  const other = {
+    flow: { cancelAuthenticationRequest() { events.push('flow') } },
+    send(word) { events.push(word); this.cancelSent = true },
+  }
+  s.cancelSession(other)
+  s.cancelSession(other)
+  assertEqual(events.join(), 'cancel,flow', 'cancel the hidden request once, notifying its companion first')
+  assertEqual(s.cancelledCount, 0, 'a hidden cancellation never cancels the visible request')
+  assert(s.isDialogVisible(), 'the active card survives a background cancellation')
 }
 
 {
