@@ -1,0 +1,14 @@
+#!/usr/bin/python3 -I
+"""auth-turn: queue and polkit-companion entry point."""
+
+import sys
+from pathlib import Path
+
+sys.path[:0] = [
+    str(Path(__file__).resolve().parent.parent / d)
+    for d in (".", "lib")
+]
+
+from auth_turn.auth_turn_cli import main  # noqa: E402
+
+sys.exit(main(sys.argv[1:]))
