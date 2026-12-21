@@ -9,10 +9,13 @@ const polkit = requireFromRoot('shell/plugins/polkit/PolkitModel.js')
 
 const holder = '/dev/hidraw2: holder PID 101 (polkit-agent-he)'
 const waiter = '/dev/hidraw2: waiter PID 102 (polkit-agent-he)'
-assert(polkit.earlierKeyRequest(waiter + '\n' + holder), 'an earlier polkit helper holds the same key')
-assert(!polkit.earlierKeyRequest(holder), 'a single helper can be the current request')
-assert(!polkit.earlierKeyRequest(holder + '\n' + waiter.replace('hidraw2', 'hidraw3')), 'separate keys do not contend')
-assert(!polkit.earlierKeyRequest(holder.replace('polkit-agent-he', 'ssh') + '\n' + waiter), 'another app is not a previous polkit request')
+assert(polkit.keyQueues(waiter + '\n' + holder).length, 'an earlier polkit helper holds the same key')
+assert(!polkit.keyQueues(holder).length, 'a single helper can be the current request')
+assert(!polkit.keyQueues(holder + '\n' + waiter.replace('hidraw2', 'hidraw3')).length, 'separate keys do not contend')
+assert(!polkit.keyQueues(holder.replace('polkit-agent-he', 'ssh') + '\n' + waiter).length, 'another app is not a previous polkit request')
+const pair = [holder, waiter, waiter, waiter.replace("102", "103")].join("\n")
+assert(polkit.keyQueues(pair)[0].count === 2, "duplicate rows do not inflate the queue")
+assert(!polkit.keyQueues(holder + "\n" + waiter.replace("102", "101")).length, "a helper cannot block itself")
 
 assert(polkit.promptLooksFingerprint('Swipe your finger'), 'polkit detects fingerprint prompts')
 assert(polkit.promptLooksFingerprint('fprintd verification'), 'polkit detects fprint prompts')

@@ -1,16 +1,23 @@
-// Require both sides of a polkit queue on the same device. A holder alone
-// may be the current prompt, and a second key can be in use independently.
-function earlierKeyRequest(report) {
-  var holders = {}, waiters = {}
+// Count distinct polkit waiters per device. A lock alone may belong to this prompt.
+function keyQueues(report) {
+  var devices = {}
   for (var line of report.split("\n")) {
-    var match = /^(\/dev\/hidraw\d+): (holder|waiter) PID ([1-9]\d*) \(polkit-agent-he\)$/.exec(line)
+    var match = /^\/dev\/(hidraw\d+): (holder|waiter) PID ([1-9]\d*) \(polkit-agent-he\)$/.exec(line)
     if (!match) continue
     var key = match[1]
-    if (match[2] === "holder") holders[key] = match[3]
-    else waiters[key] = match[3]
-    if (holders[key] && waiters[key] && holders[key] !== waiters[key]) return true
+    if (!devices[key]) devices[key] = { waiters: {} }
+    if (match[2] === "holder") devices[key].holder = match[3]
+    else devices[key].waiters[match[3]] = true
   }
-  return false
+  var queues = []
+  for (var node of Object.keys(devices).sort()) {
+    var device = devices[node]
+    if (!device.holder) continue
+    delete device.waiters[device.holder]
+    var count = Object.keys(device.waiters).length
+    if (count) queues.push({ node: node, count: count })
+  }
+  return queues
 }
 
 function promptLooksFingerprint(text) {
@@ -131,7 +138,7 @@ function authorizationLabel(message, tr, agentName) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    earlierKeyRequest,
+    keyQueues,
     promptLooksFingerprint: promptLooksFingerprint,
     promptLooksSecurityKey: promptLooksSecurityKey,
     promptLooksPin: promptLooksPin,

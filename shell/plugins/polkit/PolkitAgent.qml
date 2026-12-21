@@ -43,12 +43,13 @@ Item {
   property bool requesterPending: false
   property int requestSerial: 0
   readonly property bool watchKey: touchMode && securityKeyMode && driveDevice === ""
-  property bool earlierKeyRequest: false
+  property var queues: []
+  readonly property bool earlierKeyRequest: queues.length > 0
   onWatchKeyChanged: {
     keyLocks.generation++
-    earlierKeyRequest = false
+    queues = []
   }
-  onRequestSerialChanged: earlierKeyRequest = false
+  onRequestSerialChanged: queues = []
   readonly property url agentMarkSource: {
     if (!currentAgent) return ""
     var suffix = currentAgent.light && Util.luminance(background) >= 0.5 ? "-light.svg" : ".svg"
@@ -344,7 +345,7 @@ Item {
     stdout: StdioCollector { id: lockReport; waitForEnd: true }
     onExited: (code) => {
       if (root.watchKey && serial === root.requestSerial && generation === startedGeneration)
-        root.earlierKeyRequest = code === 0 && PolkitModel.earlierKeyRequest(lockReport.text)
+        root.queues = code === 0 ? PolkitModel.keyQueues(lockReport.text) : []
     }
   }
 
@@ -705,7 +706,9 @@ Item {
           id: keyWarning
           visible: root.earlierKeyRequest
           textFormat: Text.PlainText
-          text: I18n.t("polkit.keyBusy")
+          text: root.queues.map(function(queue) {
+            return queue.node + " · " + I18n.t("polkit.keyBusy").replace("%1", queue.count)
+          }).join("\n")
           width: parent.width
           wrapMode: Text.Wrap
           color: root.accent
