@@ -631,6 +631,7 @@ Item {
       }
 
       OpticalGlyph {
+        id: touchGlyph
         anchors.centerIn: parent
         anchors.verticalCenterOffset: touchTime.visible ? -Style.space(8) : 0
         width: Math.round(root.fieldHeight * 0.7)
@@ -640,6 +641,13 @@ Item {
         fontFamily: root.fontFamily
         fontSize: Math.round(root.fieldHeight * 0.7)
         color: root.errorFlash ? Commons.Color.polkit.textError : root.accent
+        SequentialAnimation {
+          running: root.watchKey && root.keyCount > 1 && !root.earlierKeyRequest && !root.keyPending && !Style.reduceMotion
+          loops: Animation.Infinite
+          onRunningChanged: if (!running) touchGlyph.opacity = 1
+          NumberAnimation { target: touchGlyph; property: "opacity"; to: 0.35; duration: Style.duration(450) }
+          NumberAnimation { target: touchGlyph; property: "opacity"; to: 1; duration: Style.duration(450) }
+        }
       }
 
       Text {
