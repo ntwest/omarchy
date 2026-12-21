@@ -42,6 +42,13 @@ Item {
   property var currentAgent: null
   property bool requesterPending: false
   property int requestSerial: 0
+  readonly property bool watchKey: touchMode && securityKeyMode && driveDevice === ""
+  property bool earlierKeyRequest: false
+  onWatchKeyChanged: {
+    keyLocks.generation++
+    earlierKeyRequest = false
+  }
+  onRequestSerialChanged: earlierKeyRequest = false
   readonly property url agentMarkSource: {
     if (!currentAgent) return ""
     var suffix = currentAgent.light && Util.luminance(background) >= 0.5 ? "-light.svg" : ".svg"
@@ -329,6 +336,31 @@ Item {
   }
 
   Process {
+    id: keyLocks
+    property int generation: 0
+    property int startedGeneration: 0
+    property int serial: 0
+    command: ["omarchy-security-fido2", "--locks"]
+    stdout: StdioCollector { id: lockReport; waitForEnd: true }
+    onExited: (code) => {
+      if (root.watchKey && serial === root.requestSerial && generation === startedGeneration)
+        root.earlierKeyRequest = code === 0 && PolkitModel.earlierKeyRequest(lockReport.text)
+    }
+  }
+
+  Timer {
+    interval: 1000
+    repeat: true
+    running: root.watchKey
+    onTriggered: {
+      if (keyLocks.running) return
+      keyLocks.serial = root.requestSerial
+      keyLocks.startedGeneration = keyLocks.generation
+      keyLocks.running = true
+    }
+  }
+
+  Process {
     id: requesterProc
     property int forSerial: 0
     stdout: StdioCollector { id: requesterOut; waitForEnd: true }
@@ -503,7 +535,7 @@ Item {
         width: Math.round(root.fieldHeight * 0.7)
         height: width
         visible: root.touchMode
-        text: root.securityKeyMode ? "\ueb11" : "\udb80\ude37"
+        text: root.earlierKeyRequest ? "\uf017" : root.securityKeyMode ? "\ueb11" : "\udb80\ude37"
         fontFamily: root.fontFamily
         fontSize: Math.round(root.fieldHeight * 0.7)
         color: root.errorFlash ? Commons.Color.polkit.textError : root.accent
@@ -617,7 +649,7 @@ Item {
       width: {
         var labelWidth = Math.max(labelMetrics.advanceWidth, labelMetrics.boundingRect.width)
         var programWidth = root.labelProgram !== "" ? Math.max(programMetrics.advanceWidth, programMetrics.boundingRect.width) : 0
-        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth)) + Style.space(24)
+        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.earlierKeyRequest ? warningMetrics.advanceWidth : 0)) + Style.space(24)
         return panel.width > 0 ? Math.min(naturalWidth, Math.max(0, panel.width - Style.gapsOut * 2)) : naturalWidth
       }
       height: Math.max(Style.space(28), justificationLines.implicitHeight + Style.space(root.labelProgram !== "" ? 16 : 10))
@@ -628,6 +660,7 @@ Item {
       color: root.background
       clip: true
 
+      TextMetrics { id: warningMetrics; font: keyWarning.font; text: keyWarning.text }
       TextMetrics { id: labelMetrics; font: justificationText.font; text: justificationText.text }
       TextMetrics { id: programMetrics; font: programText.font; text: programText.text }
 
@@ -666,6 +699,19 @@ Item {
           font.pixelSize: Style.font.bodySmall
           horizontalAlignment: Text.AlignHCenter
           elide: Text.ElideMiddle
+        }
+
+        Text {
+          id: keyWarning
+          visible: root.earlierKeyRequest
+          textFormat: Text.PlainText
+          text: I18n.t("polkit.keyBusy")
+          width: parent.width
+          wrapMode: Text.Wrap
+          color: root.accent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          horizontalAlignment: Text.AlignHCenter
         }
       }
     }

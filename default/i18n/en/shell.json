@@ -587,6 +587,7 @@
   "polkit.checking": "Checking...",
   "polkit.enterPassword": "Enter password",
   "polkit.enterPin": "Enter PIN",
+  "polkit.keyBusy": "An earlier request is using this security key",
   "polkit.unlockDrive": "Unlock %1",
   "polkit.wrong": "Wrong",
   "power.battery": "Battery",

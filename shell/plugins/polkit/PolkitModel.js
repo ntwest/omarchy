@@ -1,3 +1,18 @@
+// Require both sides of a polkit queue on the same device. A holder alone
+// may be the current prompt, and a second key can be in use independently.
+function earlierKeyRequest(report) {
+  var holders = {}, waiters = {}
+  for (var line of report.split("\n")) {
+    var match = /^(\/dev\/hidraw\d+): (holder|waiter) PID ([1-9]\d*) \(polkit-agent-he\)$/.exec(line)
+    if (!match) continue
+    var key = match[1]
+    if (match[2] === "holder") holders[key] = match[3]
+    else waiters[key] = match[3]
+    if (holders[key] && waiters[key] && holders[key] !== waiters[key]) return true
+  }
+  return false
+}
+
 function promptLooksFingerprint(text) {
   var s = String(text || "").toLowerCase()
   return s.indexOf("finger") !== -1 || s.indexOf("fprint") !== -1 || s.indexOf("swipe") !== -1
@@ -116,6 +131,7 @@ function authorizationLabel(message, tr, agentName) {
 
 if (typeof module !== "undefined") {
   module.exports = {
+    earlierKeyRequest,
     promptLooksFingerprint: promptLooksFingerprint,
     promptLooksSecurityKey: promptLooksSecurityKey,
     promptLooksPin: promptLooksPin,

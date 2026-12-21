@@ -7,6 +7,13 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 run_node_test <<'JS'
 const polkit = requireFromRoot('shell/plugins/polkit/PolkitModel.js')
 
+const holder = '/dev/hidraw2: holder PID 101 (polkit-agent-he)'
+const waiter = '/dev/hidraw2: waiter PID 102 (polkit-agent-he)'
+assert(polkit.earlierKeyRequest(waiter + '\n' + holder), 'an earlier polkit helper holds the same key')
+assert(!polkit.earlierKeyRequest(holder), 'a single helper can be the current request')
+assert(!polkit.earlierKeyRequest(holder + '\n' + waiter.replace('hidraw2', 'hidraw3')), 'separate keys do not contend')
+assert(!polkit.earlierKeyRequest(holder.replace('polkit-agent-he', 'ssh') + '\n' + waiter), 'another app is not a previous polkit request')
+
 assert(polkit.promptLooksFingerprint('Swipe your finger'), 'polkit detects fingerprint prompts')
 assert(polkit.promptLooksFingerprint('fprintd verification'), 'polkit detects fprint prompts')
 assert(!polkit.promptLooksFingerprint('Password:'), 'polkit ignores password prompts')
