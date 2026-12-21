@@ -32,10 +32,14 @@ Item {
   property bool submitted: false
   property bool cancelRevealed: false
   property string currentMessage: ""
-  // What a command asked its next prompt to say, as it knows what it's for
-  // and pkexec names only the program: one prompt, for that program, within
-  // a minute. Taken by the prompt it fits, which keeps it as currentLabel.
-  property var expected: null
+  property var expected: []
+  property var flowLabels: new WeakMap()
+  Timer {
+    running: root.expected.length > 0
+    repeat: true
+    interval: 1000
+    onTriggered: root.expected = PolkitModel.pendingReasons(root.expected, Date.now())
+  }
   property string currentLabel: ""
   // The coding agent a prompt comes from ({ mark, name, light }), whose icon
   // in the agents plugin takes the padlock's place. Looked up per prompt, and
@@ -207,7 +211,7 @@ Item {
   ShellIpc {
     target: "omarchy.polkit"
     function expect(program: string, label: string): string {
-      root.expected = { program: program, label: label, until: Date.now() + 60000 }
+      root.expected = PolkitModel.queueReason(root.expected, program, label, Date.now())
       return "ok"
     }
     function unlockDrive(device: string, label: string): string {
@@ -324,8 +328,12 @@ Item {
     // arriving while the last dialog closes doesn't keep the last label. It is
     // taken here and not in syncFromFlow, which runs first: Quickshell sets the
     // flow, and with it isActive, before it says the request started.
-    currentLabel = PolkitModel.expectedLabel(currentMessage, expected, Date.now())
-    if (currentLabel !== "") expected = null
+    if (!flowLabels.has(begunFlow)) {
+      var match = PolkitModel.takeReason(expected, currentMessage, Date.now())
+      expected = match.remaining
+      flowLabels.set(begunFlow, match.label)
+    }
+    currentLabel = flowLabels.get(begunFlow)
     findRequester()
     startTurn(polkitAgent.flow)
     Qt.callLater(refocus)

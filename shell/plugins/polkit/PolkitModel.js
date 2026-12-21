@@ -106,8 +106,31 @@ function matchesProgram(shown, want) {
 // this prompt is that one: pkexec running the program it named, before the
 // label went stale. Empty otherwise.
 function expectedLabel(message, expected, nowMs) {
-  if (!expected || !expected.label || nowMs > expected.until) return ""
+  if (!expected || !expected.label || nowMs >= expected.until) return ""
   return matchesProgram(promptProgram(message), String(expected.program || "")) ? String(expected.label) : ""
+}
+
+function pendingReasons(entries, nowMs) {
+  return entries.filter(entry => entry.until > nowMs)
+}
+
+function queueReason(entries, program, label, nowMs) {
+  var live = pendingReasons(entries, nowMs)
+  if (!program || !label) return live
+  return live.concat([{ program, label, until: nowMs + 60000 }]).slice(-64)
+}
+
+// Prompt order is not caller identity. Drop every ambiguous match together
+// so a second identical prompt cannot inherit one of the discarded reasons.
+function takeReason(entries, message, nowMs) {
+  var remaining = []
+  var labels = []
+  for (var entry of pendingReasons(entries, nowMs)) {
+    var label = expectedLabel(message, entry, nowMs)
+    if (label) labels.push(label)
+    else remaining.push(entry)
+  }
+  return { remaining, label: labels.length === 1 ? labels[0] : "" }
 }
 
 // Parse requester.py output ("<mark>\t<display name>\t<0|1>"); null otherwise.
@@ -161,6 +184,8 @@ if (typeof module !== "undefined") {
     authorizationLabel: authorizationLabel,
     promptProgram: promptProgram,
     expectedLabel: expectedLabel,
+    queueReason,
+    takeReason,
     parseRequester: parseRequester
   }
 }
