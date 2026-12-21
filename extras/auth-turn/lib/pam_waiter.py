@@ -662,6 +662,8 @@ def main(cfg: Config | None = None) -> NoReturn:
     try:
         if decide(cfg or Config.real()):
             os._exit(0)  # the only exit 0: skip the modules that ask the user
-    except BaseException:  # every failure, signal exception or exit request goes on
-        pass
-    os._exit(1)
+    finally:
+        # The immediate success exit above bypasses this. Every normal Python failure,
+        # including a BaseException subclass, reaches here and leaves the PAM
+        # stack intact.
+        os._exit(1)
