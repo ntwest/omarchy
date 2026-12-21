@@ -12,13 +12,20 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 
 class ProcessSnapshot(TypedDict):
     id: str
     program: str
     started: int
+    waiting: bool
+
+
+ProcessKind = Literal["pkexec", "wrapper"]
+
+WRAPPER_COMMS = frozenset({"omarchy-pkexec-", "omarchy-pkexec-queued", "pkexec-queued"})
+WRAPPER_SCRIPTS = frozenset({"omarchy-pkexec-queued", "pkexec-queued"})
 
 
 def read_text(path: Path) -> str:
@@ -62,8 +69,7 @@ def start_ticks(stat: str) -> int | None:
     return int(fields[19])
 
 
-def program(arguments: list[str]) -> str | None:
-    index = 1
+def program(arguments: list[str], index: int) -> str | None:
     while index < len(arguments):
         argument = arguments[index]
         if argument == "--":
@@ -84,6 +90,20 @@ def program(arguments: list[str]) -> str | None:
     return " ".join(arguments[index:])
 
 
+def kind_and_program(comm: str, arguments: list[str]) -> tuple[ProcessKind, str] | None:
+    if comm == "pkexec":
+        command = program(arguments, 1)
+        return ("pkexec", command) if command is not None else None
+    if comm not in WRAPPER_COMMS or len(arguments) < 3:
+        return None
+    interpreter = Path(arguments[0]).name
+    script = Path(arguments[1]).name
+    if interpreter != "bash" or script not in WRAPPER_SCRIPTS:
+        return None
+    command = program(arguments, 2)
+    return ("wrapper", command) if command is not None else None
+
+
 def uptime_seconds(path: Path) -> float | None:
     first = read_text(path).split(maxsplit=1)
     if not first:
@@ -97,28 +117,46 @@ def uptime_seconds(path: Path) -> float | None:
 
 def snapshot(
     process_dir: Path, uid: int, booted_at: float, clock_ticks: int
-) -> ProcessSnapshot | None:
-    if read_text(process_dir / "comm").strip() != "pkexec":
-        return None
+) -> tuple[ProcessSnapshot | None, bool]:
+    before_comm = read_text(process_dir / "comm").strip()
+    if before_comm != "pkexec" and before_comm not in WRAPPER_COMMS:
+        return None, False
     before = start_ticks(read_text(process_dir / "stat"))
     if before is None:
-        return None
+        return None, False
     if real_uid(process_dir) != uid:
-        return None
-    command = program(nul_fields(process_dir / "cmdline"))
+        return None, False
+    classified = kind_and_program(before_comm, nul_fields(process_dir / "cmdline"))
     after = start_ticks(read_text(process_dir / "stat"))
-    if (
-        command is None
-        or before != after
-        or read_text(process_dir / "comm").strip() != "pkexec"
-    ):
-        return None
+    after_comm = read_text(process_dir / "comm").strip()
+    if before != after:
+        return None, False
+    if before_comm != after_comm:
+        retry = before_comm in WRAPPER_COMMS and after_comm == "pkexec"
+        return None, retry
+    if classified is None:
+        return None, False
+    kind, command = classified
     started = int((booted_at + before / clock_ticks) * 1000)
-    return {
-        "id": f"{process_dir.name}:{before}",
-        "program": command,
-        "started": started,
-    }
+    return (
+        {
+            "id": f"{process_dir.name}:{before}",
+            "program": command,
+            "started": started,
+            "waiting": kind == "wrapper",
+        },
+        False,
+    )
+
+
+def snapshot_with_retry(
+    process_dir: Path, uid: int, booted_at: float, clock_ticks: int
+) -> ProcessSnapshot | None:
+    result, retry = snapshot(process_dir, uid, booted_at, clock_ticks)
+    if result is not None or not retry:
+        return result
+    retry_result, _ = snapshot(process_dir, uid, booted_at, clock_ticks)
+    return retry_result
 
 
 def main() -> None:
@@ -143,7 +181,8 @@ def main() -> None:
     found = [
         entry
         for path in process_dirs
-        if (entry := snapshot(path, os.getuid(), booted_at, clock_ticks)) is not None
+        if (entry := snapshot_with_retry(path, os.getuid(), booted_at, clock_ticks))
+        is not None
     ]
     print(json.dumps(found, separators=(",", ":")))
 

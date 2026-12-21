@@ -162,7 +162,8 @@ function refreshReasons(entries, rows, nowMs) {
 function stillWaiting(entry, rows, message) {
   var shown = promptProgram(message)
   var matches = rows.filter(row => matchesProgram(shown, row.program))
-  return matches.length === 1 && matches[0].id === entry.id
+  // The wrapper may retain a reason, but only its exec'd pkexec can show it.
+  return matches.length === 1 && !matches[0].waiting && matches[0].id === entry.id
     && matchingProcesses(entry, matches).length === 1
 }
 

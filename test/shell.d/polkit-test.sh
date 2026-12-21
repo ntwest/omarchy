@@ -136,6 +136,14 @@ const pacman = "Authentication is needed to run `/usr/bin/pacman' as the super u
   const reused = { ...proc, id: '54:200' }
   const start = polkit.queueReason([], 'pacman', 'Inspect packages', 1000)
   const scan = polkit.refreshReasons
+  const wrapper = { ...proc, waiting: true }
+  const held = scan(start, [wrapper], 2000)
+  const delayed = polkit.takeReason(held, pacman, 121000).check
+  assertEqual(delayed.label, 'Inspect packages', 'a wrapper waiting behind SSH keeps its reason')
+  assert(!polkit.stillWaiting(delayed, [wrapper], pacman), 'the wrapper itself cannot label a prompt')
+  assert(polkit.stillWaiting(delayed, [proc], pacman), 'exec preserves the identity across the handoff')
+  assert(!polkit.stillWaiting(delayed, [reused], pacman), 'a replacement cannot claim a queued reason')
+  assertEqual(scan(held, [], 3000).length, 0, 'cancelled wrapper drops its reason')
   assertEqual(scan(start, [], 61000).length, 0, 'an orphan still expires in one minute')
   assertEqual(scan(start, [{...proc, started: 500}], 2000).length, 0, 'ignore a process older than expect')
   assertEqual(scan(start, [proc, reused], 2000).length, 0, 'two identical processes cannot claim a reason')
