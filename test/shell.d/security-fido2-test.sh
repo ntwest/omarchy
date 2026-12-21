@@ -67,6 +67,18 @@ locks=$(bash "$test_tmp/locks.sh" --locks)
   fail "FIDO2 locks distinguish holders and waiters on the matching device" "$locks"
 pass "FIDO2 locks distinguish holders and waiters on the matching device"
 
+for port in 1-2 1-3.4; do
+  mkdir -p "$test_tmp/$port/interface/hid"
+  printf 'Example Key\n' >"$test_tmp/$port/product"
+  printf '\x06\xd0\xf1' >"$test_tmp/$port/interface/hid/report_descriptor"
+  mkdir "$test_tmp/hidraw$port"
+  ln -s -- "$test_tmp/$port/interface/hid" "$test_tmp/hidraw$port/device"
+done
+labels=$(bash "$test_tmp/locks.sh" --locks)
+[[ $labels == *"hidraw1-2: Example Key (USB 1-2)"*"hidraw1-3.4: Example Key (USB 1-3.4)"* ]] ||
+  fail "identical keys show distinct USB ports" "$labels"
+pass "identical keys show distinct USB ports"
+
 # The setup must not create a caller-owned named file for pamu2fcfg. A bare
 # mktemp is therefore a test failure; only the sudo stub below may invoke the
 # real command, and it does so with an absolute scratch template.
