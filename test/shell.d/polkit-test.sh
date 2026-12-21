@@ -150,7 +150,12 @@ const pacman = "Authentication is needed to run `/usr/bin/pacman' as the super u
   let waiting = start
   for (let t = 2000; t <= 121000; t += 1000) waiting = scan(waiting, [proc], t)
   const result = polkit.takeReason(waiting, pacman, 121100)
-  assertEqual(result.label, '', 'do not publish a retained reason before rechecking')
+  const fast = polkit.takeReason(start, pacman, 1100).check
+  assert(polkit.stillWaiting(fast, [proc], pacman), 'a fast prompt checks the process before displaying a reason')
+  assert(!polkit.stillWaiting(fast, [], pacman), 'missing caller never gets a reason')
+  assert(!polkit.stillWaiting(fast, [proc, reused], pacman), 'fast prompts reject simultaneous identical callers')
+  assert(!polkit.stillWaiting(fast, [{...proc, started: 500}], pacman), 'ignore a caller started before expect')
+  assert(!polkit.stillWaiting(fast, [{...proc, started: 1200}], pacman), 'ignore a caller started after the prompt')
   assertEqual(result.check.label, 'Inspect packages', 'two minutes in a live queue retain the reason')
   assert(polkit.stillWaiting(result.check, [proc], pacman), 'same PID and start time verify the flow')
   assert(!polkit.stillWaiting(result.check, [reused], pacman), 'PID reuse before display fails verification')
@@ -163,16 +168,16 @@ const pacman = "Authentication is needed to run `/usr/bin/pacman' as the super u
   const first = polkit.queueReason([], 'pacman', 'Install packages', 0)
   const both = polkit.queueReason(first, '/usr/bin/true', 'Check access', 100)
   const other = polkit.takeReason(both, "Authentication is needed to run `/usr/bin/true' as the super user", 200)
-  assertEqual(other.label, 'Check access', 'a later reason can be consumed first')
-  assertEqual(polkit.takeReason(other.remaining, pacman, 300).label, 'Install packages', 'the earlier reason survives')
+  assertEqual(other.check.label, 'Check access', 'a later reason can be consumed first')
+  assertEqual(polkit.takeReason(other.remaining, pacman, 300).check.label, 'Install packages', 'the earlier reason survives')
   const expired = polkit.takeReason(both, pacman, 60000)
-  assertEqual(expired.label, '', 'expire after exactly one minute')
+  assertEqual(expired.check, null, 'expire after exactly one minute')
   assertEqual(expired.remaining.length, 1, 'each reason expires independently')
   const duplicate = polkit.queueReason(both, '/usr/bin/pacman', 'Another agent', 200)
   const ambiguous = polkit.takeReason(duplicate, pacman, 300)
-  assertEqual(ambiguous.label, '', 'never guess between matching agents')
+  assertEqual(ambiguous.check, null, 'never guess between matching agents')
   assertEqual(ambiguous.remaining.length, 1, 'preserve only unrelated reasons')
-  assertEqual(polkit.takeReason(ambiguous.remaining, pacman, 400).label, '', 'no ambiguous reason leaks to another request')
+  assertEqual(polkit.takeReason(ambiguous.remaining, pacman, 400).check, null, 'no ambiguous reason leaks to another request')
 }
 const expected = { program: '/usr/bin/pacman', label: 'Authorize installing ChatGPT Desktop', until: 1000 }
 assertEqual(polkit.expectedLabel(pacman, expected, 500), 'Authorize installing ChatGPT Desktop', 'a prompt for the program a command expected says what it asked')
@@ -366,9 +371,13 @@ const makeScope = () => {
   s.currentLabel = ''
   s.polkitAgent.flow.message = pacman
   s.expected = polkit.queueReason([], '/usr/bin/pacman', 'Install Valkey', Date.now())
+  let check
+  s.reasonCheck = { createObject: (_, args) => { check = args } }
   s.onAgentActiveChanged(true)
   s.beginFlow()
-  assertEqual(s.currentLabel, 'Install Valkey', 'beginFlow preserves an expected label even after isActive fires first')
+  assertEqual(s.currentLabel, '', 'no reason appears before process verification')
+  assertEqual(check.entry.label, 'Install Valkey', 'beginFlow checks the pending reason after isActive fires first')
+  s.flowLabels.set(check.request, check.entry.label)
   assertEqual(s.expected.length, 0, 'consuming an expected label clears it for subsequent requests')
   s.expected = polkit.queueReason([], 'pacman', 'New request', Date.now())
   s.begunFlow = null

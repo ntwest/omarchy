@@ -376,7 +376,7 @@ Item {
     if (!flowLabels.has(begunFlow)) {
       var match = PolkitModel.takeReason(expected, currentMessage, Date.now())
       expected = match.remaining
-      flowLabels.set(begunFlow, match.label)
+      flowLabels.set(begunFlow, "")
       if (match.check)
         reasonCheck.createObject(root, { request: begunFlow, entry: match.check, message: currentMessage })
     }

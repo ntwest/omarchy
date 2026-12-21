@@ -163,8 +163,13 @@ function stillWaiting(entry, rows, message) {
   var shown = promptProgram(message)
   var matches = rows.filter(row => matchesProgram(shown, row.program))
   // The wrapper may retain a reason, but only its exec'd pkexec can show it.
-  return matches.length === 1 && !matches[0].waiting && matches[0].id === entry.id
-    && matchingProcesses(entry, matches).length === 1
+  if (matches.length !== 1 || matches[0].waiting || matchingProcesses(entry, matches).length !== 1)
+    return false
+  var proc = matches[0]
+  if (entry.id) return proc.id === entry.id
+  // The prompt beat the first scan. Reject callers outside this request's
+  // time window, allowing for /proc's clock resolution.
+  return proc.started >= entry.since - 20 && proc.started <= entry.promptAt + 20
 }
 
 // Prompt order is not caller identity. Drop every ambiguous match together
@@ -178,7 +183,7 @@ function takeReason(entries, message, nowMs) {
     else remaining.push(entry)
   }
   var match = reasons.length === 1 ? reasons[0] : null
-  return { remaining, label: match && !match.id ? match.label : "", check: match?.id ? match : null }
+  return { remaining, check: match ? Object.assign({}, match, { promptAt: nowMs }) : null }
 }
 
 // Parse requester.py output ("<mark>\t<display name>\t<0|1>"); null otherwise.
