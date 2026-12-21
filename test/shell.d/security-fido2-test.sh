@@ -48,6 +48,25 @@ pass "setup names its FIDO2 paths once each, and the test drives a retargeted co
 sed -e "s|^authdir=/etc/fido2$|authdir=$authdir|" \
   -e "s|^authfile=/etc/fido2/fido2$|authfile=$authfile|" "$setup" >"$setup_copy"
 
+# A waiter must not be mistaken for the holder, even with an inode collision.
+mkdir -p "$test_tmp/hidraw0/device"
+printf '\x06\xd0\xf1' >"$test_tmp/hidraw0/device/report_descriptor"
+numbers=$(stat -c '%Hd %Ld %i' "$test_tmp/hidraw0")
+read -r major minor inode <<<"$numbers"
+printf -v id '%02x:%02x:%s' "$major" "$minor" "$inode"
+cat >"$test_tmp/locks" <<EOF_LOCKS
+1: FLOCK ADVISORY WRITE 101 $id 0 EOF
+1: -> FLOCK ADVISORY WRITE 102 $id 0 EOF
+2: FLOCK ADVISORY WRITE 103 ff:ff:$inode 0 EOF
+3: POSIX ADVISORY WRITE 104 $id 0 EOF
+EOF_LOCKS
+sed -e "s|/dev/hidraw|$test_tmp/hidraw|g" -e "s|/sys/class/hidraw/|$test_tmp/|g" \
+  -e "s|/proc/|$test_tmp/|g" "$setup" >"$test_tmp/locks.sh"
+locks=$(bash "$test_tmp/locks.sh" --locks)
+[[ $locks == *"holder PID 101"*"waiter PID 102"* && $locks != *"PID 103"* && $locks != *"PID 104"* ]] ||
+  fail "FIDO2 locks distinguish holders and waiters on the matching device" "$locks"
+pass "FIDO2 locks distinguish holders and waiters on the matching device"
+
 # The setup must not create a caller-owned named file for pamu2fcfg. A bare
 # mktemp is therefore a test failure; only the sudo stub below may invoke the
 # real command, and it does so with an absolute scratch template.
