@@ -42,6 +42,7 @@ Item {
   property var currentAgent: null
   property bool requesterPending: false
   property int requestSerial: 0
+  property double requestStarted: 0
   readonly property bool watchKey: touchMode && securityKeyMode && driveDevice === ""
   property var queues: []
   readonly property bool earlierKeyRequest: queues.length > 0 && !queues[0].open
@@ -212,6 +213,7 @@ Item {
   }
 
   function beginFlow() {
+    requestStarted = Date.now()
     // Polkit's own request takes the card; a drive being asked for waits first in line.
     if (driveDevice !== "") {
       driveQueue = [{ device: driveDevice, label: driveLabel }].concat(driveQueue)
@@ -345,7 +347,7 @@ Item {
     stdout: StdioCollector { id: lockReport; waitForEnd: true }
     onExited: (code) => {
       if (root.watchKey && serial === root.requestSerial && generation === startedGeneration)
-        root.queues = code === 0 ? PolkitModel.keyQueues(lockReport.text) : []
+        root.queues = code === 0 ? PolkitModel.keyQueues(lockReport.text, (Date.now() - root.requestStarted) / 1000) : []
     }
   }
 
@@ -721,6 +723,7 @@ Item {
           visible: root.queues.length > 0
           textFormat: Text.PlainText
           text: root.queues.slice(0, 2).map(function(queue) {
+            if (queue.older) return queue.label + " · " + I18n.t("polkit.keyOlder")
             if (queue.open) return queue.label + " · " + I18n.t("polkit.keyOpen").replace("%1", queue.open)
             var busy = queue.owner === "polkit-agent-he" || queue.owner === "unknown"
               ? I18n.t("polkit.keyBusy") : I18n.t("polkit.keyHolder").replace("%2", queue.owner)

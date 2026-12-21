@@ -8,6 +8,10 @@ run_node_test <<'JS'
 const polkit = requireFromRoot('shell/plugins/polkit/PolkitModel.js')
 
 const holder = '/dev/hidraw2: holder PID 101 (polkit-agent-he)'
+const older = holder + '\n/dev/hidraw2: helper PID 101 age 31s'
+assert(polkit.keyQueues(older, 1)[0].older, 'detect a helper older than this request without a waiter')
+assert(!polkit.keyQueues(older, 30).length, 'allow for coarse process ages')
+assert(!polkit.keyQueues(older.replace('101 age', '100 age'), 1).length, 'ignore another process age')
 const waiter = '/dev/hidraw2: waiter PID 102 (polkit-agent-he)'
 assert(polkit.keyQueues(waiter + '\n' + holder).length, 'an earlier polkit helper holds the same key')
 assert(!polkit.keyQueues(holder).length, 'a single helper can be the current request')
