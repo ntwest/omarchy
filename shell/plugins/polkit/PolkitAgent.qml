@@ -46,11 +46,24 @@ Item {
   readonly property bool watchKey: touchMode && securityKeyMode && driveDevice === ""
   property var queues: []
   readonly property bool earlierKeyRequest: queues.length > 0 && !queues[0].open
+  // PAM owns the timeout. This optional visual reminder never ends a flow.
+  readonly property bool showTouchTimer: watchKey && securityKeyCued && !earlierKeyRequest
+    && Commons.Color.pick("polkit.touch-countdown", "off") === "on"
+  property double cueTime: 0
+  property int secondsLeft: 0
+  function resetTouchTimer() {
+    cueTime = Date.now()
+    secondsLeft = showTouchTimer ? 30 : 0
+  }
+  onShowTouchTimerChanged: resetTouchTimer()
   onWatchKeyChanged: {
     keyLocks.generation++
     queues = []
   }
-  onRequestSerialChanged: queues = []
+  onRequestSerialChanged: {
+    queues = []
+    resetTouchTimer()
+  }
   readonly property url agentMarkSource: {
     if (!currentAgent) return ""
     var suffix = currentAgent.light && Util.luminance(background) >= 0.5 ? "-light.svg" : ".svg"
@@ -356,6 +369,8 @@ Item {
     repeat: true
     running: root.watchKey
     onTriggered: {
+      if (root.secondsLeft > 0)
+        root.secondsLeft = Math.max(0, 30 - Math.floor((Date.now() - root.cueTime) / 1000))
       if (keyLocks.running) return
       keyLocks.serial = root.requestSerial
       keyLocks.startedGeneration = keyLocks.generation
@@ -531,10 +546,9 @@ Item {
         }
       }
 
-      // Touch mode shows just the fingerprint or key icon, centered and alone \u2014 no
-      // padlock, no field, no prompt text.
       OpticalGlyph {
         anchors.centerIn: parent
+        anchors.verticalCenterOffset: touchTime.visible ? -Style.space(8) : 0
         width: Math.round(root.fieldHeight * 0.7)
         height: width
         visible: root.touchMode
@@ -542,6 +556,19 @@ Item {
         fontFamily: root.fontFamily
         fontSize: Math.round(root.fieldHeight * 0.7)
         color: root.errorFlash ? Commons.Color.polkit.textError : root.accent
+      }
+
+      Text {
+        id: touchTime
+        visible: root.showTouchTimer && root.secondsLeft > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Style.space(6)
+        textFormat: Text.PlainText
+        text: String(root.secondsLeft)
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
       }
 
       Row {
