@@ -18,6 +18,10 @@ assert(!polkit.keyQueues(ssh + "\n" + waiter.replace("polkit-agent-he", "ssh")).
 assert(polkit.keyQueues(ssh.replace("ssh", "<b>") + "\n" + waiter)[0].owner === "unknown", "unsafe names are hidden")
 const pair = [holder, waiter, waiter, waiter.replace("102", "103")].join("\n")
 assert(polkit.keyQueues(pair)[0].count === 2, "duplicate rows do not inflate the queue")
+const labels = "/dev/hidraw2: YubiKey (USB 1-2)\n/dev/hidraw3: YubiKey (USB 1-4.1)"
+const keys = polkit.keyQueues([pair, ssh.replace("hidraw2", "hidraw3"), waiter.replace("hidraw2", "hidraw3"), labels].join("\n"))
+assert(keys[0].label === "YubiKey (USB 1-2)" && keys[0].count === 2 && keys[1].label === "YubiKey (USB 1-4.1)" && keys[1].count === 1, "identical products keep separate USB ports and queues")
+assert(polkit.keyQueues(pair)[0].label === "hidraw2", "missing labels fall back to the device node")
 assert(!polkit.keyQueues(holder + "\n" + waiter.replace("102", "101")).length, "a helper cannot block itself")
 
 assert(polkit.promptLooksFingerprint('Swipe your finger'), 'polkit detects fingerprint prompts')

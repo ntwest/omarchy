@@ -650,7 +650,7 @@ Item {
       width: {
         var labelWidth = Math.max(labelMetrics.advanceWidth, labelMetrics.boundingRect.width)
         var programWidth = root.labelProgram !== "" ? Math.max(programMetrics.advanceWidth, programMetrics.boundingRect.width) : 0
-        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.earlierKeyRequest ? warningMetrics.advanceWidth : 0)) + Style.space(24)
+        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.earlierKeyRequest ? keyWarning.lineWidth : 0)) + Style.space(24)
         return panel.width > 0 ? Math.min(naturalWidth, Math.max(0, panel.width - Style.gapsOut * 2)) : naturalWidth
       }
       height: Math.max(Style.space(28), justificationLines.implicitHeight + Style.space(root.labelProgram !== "" ? 16 : 10))
@@ -661,7 +661,7 @@ Item {
       color: root.background
       clip: true
 
-      TextMetrics { id: warningMetrics; font: keyWarning.font; text: keyWarning.text }
+      FontMetrics { id: warningMetrics; font: keyWarning.font }
       TextMetrics { id: labelMetrics; font: justificationText.font; text: justificationText.text }
       TextMetrics { id: programMetrics; font: programText.font; text: programText.text }
 
@@ -704,14 +704,17 @@ Item {
 
         Text {
           id: keyWarning
+          readonly property real lineWidth: Math.max(...text.split("\n").map(function(line) { return warningMetrics.advanceWidth(line) }))
           visible: root.earlierKeyRequest
           textFormat: Text.PlainText
-          text: root.queues.map(function(queue) {
+          text: root.queues.slice(0, 2).map(function(queue) {
             var busy = queue.owner === "polkit-agent-he" || queue.owner === "unknown"
               ? I18n.t("polkit.keyBusy") : I18n.t("polkit.keyHolder").replace("%2", queue.owner)
-            return queue.node + " · " + busy.replace("%1", queue.count)
-          }).join("\n")
+            return queue.label + " · " + busy.replace("%1", queue.count)
+          }).join("\n") + (root.queues.length > 2 ? "\n+" + (root.queues.length - 2) : "")
           width: parent.width
+          maximumLineCount: 4
+          elide: Text.ElideRight
           wrapMode: Text.Wrap
           color: root.accent
           font.family: root.fontFamily

@@ -1,7 +1,9 @@
 // Count distinct polkit waiters per device. A lock alone may belong to this prompt.
 function keyQueues(report) {
-  var devices = {}
+  var devices = {}, labels = {}
   for (var line of report.split("\n")) {
+    var label = /^\/dev\/(hidraw\d+): ([A-Za-z0-9+_.() -]+) \(USB (\d+-\d+(?:\.\d+)*)\)$/.exec(line)
+    if (label) labels[label[1]] = label[2].trim().slice(0, 28) + " (USB " + label[3] + ")"
     var match = /^\/dev\/(hidraw\d+): (holder|waiter) PID ([1-9]\d*) \((.+)\)$/.exec(line)
     if (!match) continue
     var key = match[1]
@@ -18,7 +20,7 @@ function keyQueues(report) {
     if (!device.holder) continue
     delete device.waiters[device.holder]
     var count = Object.keys(device.waiters).length
-    if (count) queues.push({ node: node, count: count, owner: device.owner })
+    if (count) queues.push({ node: node, label: labels[node] || node, count: count, owner: device.owner })
   }
   return queues
 }
