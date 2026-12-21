@@ -1,0 +1,39 @@
+#!/bin/bash
+# Build a disposable package root. This never edits PAM or installs live files.
+set -euo pipefail
+if (($# != 1)) || [[ $1 != /* || -e $1 || -L $1 ]]; then
+  echo 'Pass an absolute path to a new staging directory.' >&2
+  exit 2
+fi
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+mkdir -- "$1"
+prefix=$1/usr/local/lib/omarchy-auth-turn
+install -Dm755 -- "$root/scripts/omarchy-pkexec-queued" "$prefix/bin/omarchy-pkexec-queued"
+cd -- "$root/extras/auth-turn"
+install -Dm755 -t "$prefix/bin" -- bin/auth-turn bin/auth-turn-pam
+for module in lib/*.py auth_turn/*.py auth_turn/*/*.py; do
+  [[ -f $module ]] || exit 1
+  install -Dm644 -- "$module" "$prefix/$module"
+done
+cd -- "$root"
+install -Dm755 -- bin/omarchy-security-fido2 "$1/usr/bin/omarchy-security-fido2"
+for file in shell/plugins/polkit/*.{qml,js,py,json} default/i18n/en/shell.json; do
+  [[ -f $file ]] || exit 1
+  install -Dm644 -- "$file" "$1/usr/share/omarchy/$file"
+done
+
+# A user clone cannot rely on the installed shell carrying the new translations.
+clone=$1/plugin/turn.polkit
+install -Dm644 -t "$clone" -- shell/plugins/polkit/*.{qml,js,py}
+jq '.id="turn.polkit" | .name="Polkit with auth-turn" | .omarchy.clonedFrom="omarchy.polkit"' \
+  shell/plugins/polkit/manifest.json >"$clone/manifest.json"
+install -Dm755 -- bin/omarchy-security-fido2 "$prefix/bin/omarchy-security-fido2"
+jq -r 'to_entries[] | select(.key | startswith("polkit.")) |
+  "s|I18n.t(\(.key|tojson))|I18n.t(\(.key|tojson), \(.value|tojson))|g"' \
+  default/i18n/en/shell.json >"$1/strings.sed"
+for file in shell/plugins/polkit/*.qml; do
+  [[ -f $file ]] || exit 1
+  sed -f "$1/strings.sed" -e 's|"omarchy-security-fido2", "--locks"|"/usr/local/lib/omarchy-auth-turn/bin/omarchy-security-fido2", "--locks"|g
+    s|Qt.resolvedUrl("../agents/assets/"|Qt.resolvedUrl("file:///usr/share/omarchy/shell/plugins/agents/assets/"|g' \
+    "$file" >"$clone/${file##*/}"
+done

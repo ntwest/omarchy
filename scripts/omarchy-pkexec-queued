@@ -1,0 +1,34 @@
+#!/bin/bash
+# Serialize callers before pkexec starts and keep argv out of the turn list.
+set -euo pipefail
+here=$(dirname -- "$0")
+turn=$here/auth-turn
+runtime=/run/user/$UID/omarchy-auth-turn
+launcher=/usr/bin/pkexec
+if [[ ${OMARCHY_AUTH_TURN_TEST:-} == 1 ]]; then
+  runtime=$(realpath -m -- "${OMARCHY_AUTH_TURN_RUNTIME:?missing test directory}")
+  [[ $runtime != /run/user && $runtime != /run/user/* && $runtime != / ]] || exit 2
+  launcher=${PKEXEC:?missing test stub}
+fi
+timeout=${PKEXEC_QUEUED_WAIT:-600}
+[[ $timeout =~ ^[0-9]+$ ]] || exit 2
+args=("$@")
+while (($#)); do
+  case $1 in
+  --user | -u) shift 2 ;;
+  --keep-cwd | --disable-internal-agent) shift ;;
+  *) break ;;
+  esac
+done
+label=${1:-pkexec}
+seq=$("$turn" register --kind pkexec --pid "$$" --label "pkexec ${label##*/}")
+trap '"$turn" release "$seq"' EXIT
+"$turn" wait "$seq" --timeout "$timeout"
+mask=$(umask)
+umask 077
+exec 9>>"$runtime/pkexec.lock"
+umask "$mask"
+flock -E 75 -w "$timeout" 9
+"$turn" mark "$seq" --state locked
+unset OMARCHY_AUTH_AGENT_CONTEXT
+exec "$launcher" "${args[@]}"
