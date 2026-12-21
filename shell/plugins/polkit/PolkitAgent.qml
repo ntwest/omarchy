@@ -646,11 +646,24 @@ Item {
       // Waits for the agent with the mark when its line names it, unless a
       // label is already known.
       visible: !root.requesterPending || PolkitModel.singleLine(root.currentLabel) !== ""
+      readonly property int markSpace: touchMark.visible ? Style.space(26) : 0
+      Image {
+        id: touchMark
+        visible: root.touchMode && status === Image.Ready
+        source: root.agentMarkSource
+        anchors.left: parent.left
+        anchors.leftMargin: Style.space(12)
+        anchors.top: parent.top
+        anchors.topMargin: Style.space(8)
+        width: Style.space(18)
+        height: width
+        fillMode: Image.PreserveAspectFit
+      }
       // Measured apart from the lines, whose width follows this one.
       width: {
         var labelWidth = Math.max(labelMetrics.advanceWidth, labelMetrics.boundingRect.width)
         var programWidth = root.labelProgram !== "" ? Math.max(programMetrics.advanceWidth, programMetrics.boundingRect.width) : 0
-        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.earlierKeyRequest ? keyWarning.lineWidth : 0)) + Style.space(24)
+        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.earlierKeyRequest ? keyWarning.lineWidth : 0)) + Style.space(24) + markSpace
         return panel.width > 0 ? Math.min(naturalWidth, Math.max(0, panel.width - Style.gapsOut * 2)) : naturalWidth
       }
       height: Math.max(Style.space(28), justificationLines.implicitHeight + Style.space(root.labelProgram !== "" ? 16 : 10))
@@ -670,7 +683,7 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: Style.space(12)
+        anchors.leftMargin: Style.space(12) + parent.markSpace
         anchors.rightMargin: Style.space(12)
         spacing: Style.space(3)
 
