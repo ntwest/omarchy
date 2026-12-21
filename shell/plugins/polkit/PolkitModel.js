@@ -4,25 +4,29 @@ function keyQueues(report) {
   for (var line of report.split("\n")) {
     var label = /^\/dev\/(hidraw\d+): ([A-Za-z0-9+_.() -]+) \(USB (\d+-\d+(?:\.\d+)*)\)$/.exec(line)
     if (label) labels[label[1]] = label[2].trim().slice(0, 28) + " (USB " + label[3] + ")"
-    var match = /^\/dev\/(hidraw\d+): (holder|waiter) PID ([1-9]\d*) \((.+)\)$/.exec(line)
+    var match = /^\/dev\/(hidraw\d+): (holder|waiter|open) PID ([1-9]\d*) \(([^)]*)\)(?:, no visible flock for this process)?$/.exec(line)
     if (!match) continue
     var key = match[1]
-    if (!devices[key]) devices[key] = { waiters: {} }
+    if (!devices[key]) devices[key] = { waiters: {}, openers: [] }
+    var name = /^[A-Za-z0-9_.+-]{1,15}$/.test(match[4]) ? match[4] : "unknown"
     if (match[2] === "holder") {
       devices[key].holder = match[3]
-      devices[key].owner = /^[A-Za-z0-9_.+-]{1,15}$/.test(match[4]) ? match[4] : "unknown"
-    }
-    else if (match[4] === "polkit-agent-he") devices[key].waiters[match[3]] = true
+      devices[key].owner = name
+    } else if (match[2] === "open") {
+      if (name !== "polkit-agent-he" && name !== "unknown") devices[key].openers.push(name)
+    } else if (name === "polkit-agent-he") devices[key].waiters[match[3]] = true
   }
-  var queues = []
+  var queues = [], notices = []
   for (var node of Object.keys(devices).sort()) {
     var device = devices[node]
+    if (device.openers.length)
+      notices.push({ label: labels[node] || node, open: device.openers.slice(0, 2).join(", ") })
     if (!device.holder) continue
     delete device.waiters[device.holder]
     var count = Object.keys(device.waiters).length
     if (count) queues.push({ node: node, label: labels[node] || node, count: count, owner: device.owner })
   }
-  return queues
+  return queues.concat(notices)
 }
 
 function promptLooksFingerprint(text) {

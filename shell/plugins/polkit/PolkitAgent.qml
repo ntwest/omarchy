@@ -44,7 +44,7 @@ Item {
   property int requestSerial: 0
   readonly property bool watchKey: touchMode && securityKeyMode && driveDevice === ""
   property var queues: []
-  readonly property bool earlierKeyRequest: queues.length > 0
+  readonly property bool earlierKeyRequest: queues.length > 0 && !queues[0].open
   onWatchKeyChanged: {
     keyLocks.generation++
     queues = []
@@ -663,7 +663,7 @@ Item {
       width: {
         var labelWidth = Math.max(labelMetrics.advanceWidth, labelMetrics.boundingRect.width)
         var programWidth = root.labelProgram !== "" ? Math.max(programMetrics.advanceWidth, programMetrics.boundingRect.width) : 0
-        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.earlierKeyRequest ? keyWarning.lineWidth : 0)) + Style.space(24) + markSpace
+        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.queues.length ? keyWarning.lineWidth : 0)) + Style.space(24) + markSpace
         return panel.width > 0 ? Math.min(naturalWidth, Math.max(0, panel.width - Style.gapsOut * 2)) : naturalWidth
       }
       height: Math.max(Style.space(28), justificationLines.implicitHeight + Style.space(root.labelProgram !== "" ? 16 : 10))
@@ -718,9 +718,10 @@ Item {
         Text {
           id: keyWarning
           readonly property real lineWidth: Math.max(...text.split("\n").map(function(line) { return warningMetrics.advanceWidth(line) }))
-          visible: root.earlierKeyRequest
+          visible: root.queues.length > 0
           textFormat: Text.PlainText
           text: root.queues.slice(0, 2).map(function(queue) {
+            if (queue.open) return queue.label + " · " + I18n.t("polkit.keyOpen").replace("%1", queue.open)
             var busy = queue.owner === "polkit-agent-he" || queue.owner === "unknown"
               ? I18n.t("polkit.keyBusy") : I18n.t("polkit.keyHolder").replace("%2", queue.owner)
             return queue.label + " · " + busy.replace("%1", queue.count)

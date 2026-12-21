@@ -588,6 +588,7 @@
   "polkit.enterPassword": "Enter password",
   "polkit.enterPin": "Enter PIN",
   "polkit.keyBusy": "Security key busy · Waiting: %1",
+  "polkit.keyOpen": "Open without a visible lock in %1",
   "polkit.keyHolder": "In use by %2 · Waiting: %1",
   "polkit.unlockDrive": "Unlock %1",
   "polkit.wrong": "Wrong",

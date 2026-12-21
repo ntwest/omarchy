@@ -13,6 +13,10 @@ assert(polkit.keyQueues(waiter + '\n' + holder).length, 'an earlier polkit helpe
 assert(!polkit.keyQueues(holder).length, 'a single helper can be the current request')
 assert(!polkit.keyQueues(holder + '\n' + waiter.replace('hidraw2', 'hidraw3')).length, 'separate keys do not contend')
 const ssh = holder.replace("polkit-agent-he", "ssh")
+const opener = '/dev/hidraw3: open PID 201 (browser), no visible flock for this process'
+assert(polkit.keyQueues(opener)[0].open === 'browser', 'an open descriptor is advisory')
+assert(!polkit.keyQueues(opener.replace('browser', 'polkit-agent-he')).length, 'ignore transient polkit opens')
+assert(polkit.keyQueues([opener, holder, waiter].join('\n'))[0].count === 1, 'confirmed queues precede open descriptors')
 assert(polkit.keyQueues(ssh + "\n" + waiter)[0].owner === "ssh", "show the process holding the key")
 assert(!polkit.keyQueues(ssh + "\n" + waiter.replace("polkit-agent-he", "ssh")).length, "unrelated waiters do not trigger a polkit warning")
 assert(polkit.keyQueues(ssh.replace("ssh", "<b>") + "\n" + waiter)[0].owner === "unknown", "unsafe names are hidden")
