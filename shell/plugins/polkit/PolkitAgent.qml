@@ -44,14 +44,16 @@ Item {
   property bool requesterPending: false
   property int requestSerial: 0
   property double requestStarted: 0
-  readonly property bool coordinate: Commons.Color.pick("polkit.auth-turn", "off") === "on"
+  readonly property bool coordinate: Commons.Color.userShellValues["polkit.auth-turn"] === "on"
+  property var begunFlow: null
+  Timer { id: inputGuard; interval: 400; onTriggered: passwordInput.text = "" }
   property var companion: null
   readonly property var turn: companion && companion.flow === polkitAgent.flow && !companion.ended && driveDevice === "" ? companion : null
   Component {
     id: turnComponent
     AuthTurn {
       id: session
-      executable: "/usr/local/lib/omarchy-auth-turn/bin/omarchy-auth-turn"
+      executable: "/usr/local/lib/omarchy-auth-turn/bin/auth-turn"
       onCancelled: {
         if (root.turn === session && !root.dismissed) root.cancelRequest()
       }
@@ -65,7 +67,7 @@ Item {
   function startTurn(flow) {
     if (!coordinate || !flow?.cookie || turn) return
     companion = turnComponent.createObject(root, {
-      flow: flow, cookie: String(flow.cookie), label: authorizationLabel(currentMessage)
+      flow: flow, cookie: String(flow.cookie), label: TurnModel.turnLabel(PolkitModel.promptProgram(currentMessage), authorizationLabel(currentMessage))
     })
     if (turn) turn.observe(currentPrompt, currentSupplementary, responseRequired, securityKeyConfigured, failed)
   }
@@ -76,6 +78,17 @@ Item {
   readonly property bool keyPending: queued || (watchKey && TurnModel.waitForKey(securityKeyCued, expectsCue, keyCount, queued))
   readonly property bool inspectKeys: watchKey || (turn !== null && securityKeyConfigured && responseRequired && dialogVisible)
   property var queues: []
+  property var keyHolders: []
+  KeyReleaseNotice {
+    id: releaseNotice
+    busy: root.dialogVisible
+    background: root.background
+    foreground: root.foreground
+  }
+  function rememberCancellation() {
+    if (Commons.Color.userShellValues["polkit.security-key-orphan-notify"] === "on" && watchKey)
+      releaseNotice.check(keyHolders, currentAgent ? currentAgent.name : "")
+  }
   readonly property string turnHint: {
     if (!turn || !dialogVisible) return ""
     var report = turn.report
@@ -104,11 +117,13 @@ Item {
   }
   onShowTouchTimerChanged: resetTouchTimer()
   onWatchKeyChanged: {
+    keyHolders = []
     keyLocks.generation++
     queues = []
     keyCount = -1
   }
   onRequestSerialChanged: {
+    keyHolders = []
     queues = []
     keyCount = -1
     resetTouchTimer()
@@ -139,7 +154,7 @@ Item {
   // Drives waiting their turn, as { device, label }: one card at a time.
   property var driveQueue: []
 
-  readonly property bool dialogVisible: (polkitAgent.isActive && !dismissed) || driveDevice !== ""
+  readonly property bool dialogVisible: (polkitAgent.isActive && !dismissed && !turn?.hidden) || driveDevice !== ""
 
   onSubmittedChanged: if (submitted) hideCancel()
 
@@ -247,7 +262,7 @@ Item {
   }
 
   function nextDrive() {
-    if (driveDevice !== "" || (polkitAgent.isActive && !dismissed) || driveQueue.length === 0) return
+    if (driveDevice !== "" || (polkitAgent.isActive && !dismissed && !turn?.hidden) || driveQueue.length === 0) return
     var next = driveQueue[0]
     driveQueue = driveQueue.slice(1)
     beginDrive(next.device, next.label)
@@ -277,6 +292,11 @@ Item {
   }
 
   function beginFlow() {
+    if (!polkitAgent.flow || polkitAgent.flow === begunFlow || polkitAgent.flow.isCompleted) return
+    begunFlow = polkitAgent.flow
+    inputGuard.restart()
+    errorTimer.stop()
+    errorFlash = false
     requestStarted = Date.now()
     // Polkit's own request takes the card; a drive being asked for waits first in line.
     if (driveDevice !== "") {
@@ -338,6 +358,7 @@ Item {
   }
 
   function submitResponse() {
+    if (inputGuard.running || queued) return
     if (driveDevice !== "") {
       if (submitted) return
       submitted = true
@@ -366,6 +387,7 @@ Item {
   function cancelRequest() {
     var flow = polkitAgent.flow
     var hadDrive = driveDevice !== ""
+    if (!hadDrive && !dismissed) rememberCancellation()
     if (!hadDrive && turn) turn.send("cancel")
     driveDevice = ""
     if (!hadDrive && polkitAgent.isActive) dismissed = true
@@ -415,6 +437,7 @@ Item {
     onExited: (code) => {
       if (!root.inspectKeys || serial !== root.requestSerial || generation !== startedGeneration) return
       root.keyCount = code === 0 ? TurnModel.deviceCount(lockReport.text) : -1
+      root.keyHolders = code === 0 && root.watchKey ? TurnModel.holders(lockReport.text) : []
       root.queues = code === 0 && root.watchKey ? PolkitModel.keyQueues(lockReport.text, (Date.now() - root.requestStarted) / 1000) : []
     }
   }
@@ -485,9 +508,11 @@ Item {
     path: "/org/omarchy/PolkitAgent"
 
     onAuthenticationRequestStarted: root.beginFlow()
+    onFlowChanged: root.beginFlow()
     onIsActiveChanged: {
       if (isActive) root.syncFromFlow()
       else {
+        root.begunFlow = null
         root.dismissed = false
         if (root.driveDevice === "") {
           root.resetSnapshot()
@@ -534,6 +559,7 @@ Item {
     }
 
     function onAuthenticationRequestCancelled() {
+      if (!root.dismissed && root.driveDevice === "") root.rememberCancellation()
       if (root.turn && !root.dismissed) root.turn.send("cancel")
       root.dismissPolkit()
     }
@@ -686,7 +712,7 @@ Item {
             passwordCharacter: "\u2022"
             color: root.errorFlash ? Commons.Color.polkit.textError : root.foreground
             cursorVisible: activeFocus && !root.submitted && !root.errorFlash
-            readOnly: root.submitted || root.errorFlash
+            readOnly: root.submitted || root.errorFlash || inputGuard.running || root.queued
             enabled: root.dialogVisible
             onAccepted: root.submitResponse()
             onTextEdited: root.hideCancel()

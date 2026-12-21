@@ -7,6 +7,11 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 run_node_test <<'JS'
 const polkit = requireFromRoot('shell/plugins/polkit/PolkitModel.js')
 const turns = requireFromRoot('shell/plugins/polkit/TurnModel.js')
+assertEqual(turns.lockAction(2, false, false), "show", "indeterminate Hyprland reading follows host behavior")
+assertEqual(turns.lockAction(0, false, false), "hold", "allow remote approval while locked")
+assertEqual(turns.lockAction(0, true, false), "cancel", "no PAM conversation behind lock")
+assertEqual(turns.lockAction(0, false, true), "cancel", "stop active turn on lock")
+assertEqual(turns.turnLabel("/usr/bin/ls private.txt", "List files"), "Authorize running '/usr/bin/ls'", "link the program without putting arguments in the queue")
 assert(turns.status('{"state":"turn","pinRetries":0}').retries === 0, 'zero retries is distinct from unknown')
 assert(turns.status('{"state":"turn","pinRetries":"1"}').retries === -1, 'do not infer retries from strings')
 assert(turns.status('{"state":"waiting","pinRetries":3}').retries === -1, 'waiting requests have no PIN count')
@@ -35,6 +40,7 @@ assert(polkit.keyQueues(older, 1)[0].older, 'detect a helper older than this req
 assert(!polkit.keyQueues(older, 30).length, 'allow for coarse process ages')
 assert(!polkit.keyQueues(older.replace('101 age', '100 age'), 1).length, 'ignore another process age')
 const waiter = '/dev/hidraw2: waiter PID 102 (polkit-agent-he)'
+assertEqual(turns.holders([waiter, holder, holder.replace('polkit-agent-he', 'ssh')].join('\n')).join(), holder, 'only a polkit holder qualifies for a post-cancel check')
 assert(polkit.keyQueues(waiter + '\n' + holder).length, 'an earlier polkit helper holds the same key')
 assert(!polkit.keyQueues(holder).length, 'a single helper can be the current request')
 assert(!polkit.keyQueues(holder + '\n' + waiter.replace('hidraw2', 'hidraw3')).length, 'separate keys do not contend')
@@ -221,7 +227,12 @@ const cancelledBody = agentSource.match(/function onAuthenticationRequestCancell
 const makeScope = () => {
   let cancelled = 0
   const scope = {
+    begunFlow: null,
+    inputGuard: { restart: () => {}, running: false },
+    errorTimer: { stop: () => {} },
+    queued: false,
     turn: null,
+    rememberCancellation: () => {},
     coordinate: false,
     polkitAgent: { isActive: true, flow: { message: '', cancelAuthenticationRequest: () => { cancelled += 1 } } },
     closing: false,
@@ -399,6 +410,15 @@ const makeScope = () => {
     return s
   }
   const touchCue = 'Please touch the device.'
+
+  const guarded = makeTouchScope({ inputGuard: { running: true } })
+  guarded.pam({ prompt: 'PIN: ', responseRequired: true })
+  guarded.type('stale')
+  assert(!guarded.polkitAgent.flow.submitted.length, 'a replacement card rejects input from the previous request')
+  guarded.inputGuard.running = false
+  guarded.queued = true
+  guarded.type('queued')
+  assert(!guarded.polkitAgent.flow.submitted.length, 'queued turns cannot submit')
 
   let s = makeTouchScope({})
   assert(s.touchMode && s.securityKeyMode, 'a security key without a reader shows the key from the start')

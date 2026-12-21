@@ -11,6 +11,8 @@ Item {
   required property string cookie
   property var report: null
   property var waiting: []
+  property bool hidden: true
+  property bool held: false
   property bool ended: false
   property bool ready: false
   property bool spoke: false
@@ -31,6 +33,7 @@ Item {
     if (ended) return
     if (!spoke && (required || info || failed)) {
       spoke = true
+      if (held) { session.cancelled(); return }
       send("pam")
     }
     var event = Model.promptEvent(prompt, info, required, configured)
@@ -41,7 +44,7 @@ Item {
       fallback = true
       send(event)
     }
-    if (pinSent && (failed || (required && !/enter the pin/i.test(prompt)))) {
+    if (pinSent && (failed || (required && !/\bPIN\b/i.test(prompt)))) {
       pinSent = false
       send("pin-failed")
     }
@@ -53,7 +56,7 @@ Item {
     if (ready) worker.stdinEnabled = false
   }
 
-  // Start held. Only a confirmed unlocked session may advance the waiter.
+  // Start held. Follow the host lock probe convention once the first result arrives.
   Process {
     id: worker
     command: [session.executable, "polkit-session"]
@@ -72,7 +75,7 @@ Item {
         var msg = Model.status(data)
         if (!msg || session.ended) return
         session.report = msg
-        if (msg.state === "cancelled") session.cancelled()
+        if (msg.state === "cancelled" || (session.held && msg.state === "turn")) session.cancelled()
       }
     }
     onExited: session.stopped()
@@ -83,12 +86,18 @@ Item {
     command: ["omarchy-hyprland-session-locked"]
     onExited: function(code) {
       if (session.ended) return
-      if (code !== 1) {
-        session.cancelled()
-        return
+      var action = Model.lockAction(code, session.spoke, session.report?.state === "turn")
+      if (action === "cancel") { session.cancelled(); return }
+      if (action === "hold") {
+        if (!session.hidden) session.send("locked")
+        session.hidden = true
+        session.held = true
+      } else if (session.hidden) {
+        session.held = false
+        session.hidden = false
+        session.send("unlocked")
+        session.send("shown")
       }
-      session.send("unlocked")
-      session.send("shown")
     }
   }
 
@@ -110,6 +119,18 @@ Item {
       else if (!worker.running) session.stopped()
       else if (!poll.running && session.report?.state === "turn") poll.running = true
     }
+  }
+
+  Timer {
+    interval: 30000
+    running: session.hidden && !session.ended
+    onTriggered: session.cancelled()
+  }
+  Timer {
+    interval: 500
+    repeat: true
+    running: session.ready && !session.ended
+    onTriggered: if (!lockProbe.running) lockProbe.running = true
   }
 
   Connections {

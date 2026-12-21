@@ -46,7 +46,7 @@ function promptLooksSecurityKey(text) {
 // A key's PIN must not be asked for as a password: a password typed there is
 // spent as a failed PIN attempt, and a key locks itself after eight.
 function promptLooksPin(text) {
-  return /enter the pin/i.test(String(text || ""))
+  return /\bPIN\b/i.test(String(text || ""))
 }
 
 function fingerprintConfiguredFromPamConfig(raw) {

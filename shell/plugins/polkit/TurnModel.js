@@ -9,25 +9,27 @@ function status(line) {
       place: Number.isInteger(m.place) && m.place > 0 ? m.place : 0,
       token: typeof m.token === "string" ? m.token : ""
     }
-  } catch (e) {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
     return null
   }
 }
 
 function waiting(text, token) {
   try {
-    var entries = JSON.parse(text).entries
+    var entries = JSON.parse(text)?.entries
     if (!Array.isArray(entries) || !token || !entries.some(e => e && e.token === token && e.state === "turn")) return []
     return entries.filter(e => e && e.state === "waiting" && !e.cancel_requested && !e.cancelled && e.token !== token)
-      .map(e => String(e.requester || e.kind || "").replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, 48))
-  } catch (e) {
+      .map(e => String(e.requester || e.kind || "").replace(/[^a-zA-Z0-9 _./()+-]/g, " ").slice(0, 48))
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
     return []
   }
 }
 
 function promptEvent(prompt, supplementary, required, configured) {
   if (!configured) return ""
-  if (/touch the (device|fido)/i.test(supplementary) || /enter the pin/i.test(prompt)) return "key-cue"
+  if (/touch the (device|fido)/i.test(supplementary) || /\bPIN\b/i.test(prompt)) return "key-cue"
   return required && /^password\s*:?\s*$/i.test(prompt) ? "key-fallback" : ""
 }
 
@@ -41,7 +43,7 @@ function deviceCount(report) {
 }
 
 function hasCue(raw) {
-  return raw.split("\n").some(line => /^\s*-?auth\s+.*\bpam_u2f\.so\s+.*\bcue\b/.test(line.split("#")[0]))
+  return raw.split("\n").some(line => /^\s*-?auth\s+.*\bpam_u2f\.so\s+(?:\S+\s+)*cue(?:\s|$)/.test(line.split("#")[0]))
 }
 
 function waitForKey(cued, expectsCue, count, queued) {
@@ -50,4 +52,19 @@ function waitForKey(cued, expectsCue, count, queued) {
   return expectsCue || count < 1
 }
 
-if (typeof module !== "undefined") module.exports = { status, waiting, promptEvent, deviceCount, hasCue, waitForKey }
+function holders(text) {
+  return text.split("\n").filter(line => /^\/dev\/hidraw\d+: holder PID [1-9]\d* \(polkit-agent-he\)$/.test(line))
+}
+
+function turnLabel(command, fallback) {
+  var program = command.trim().split(/\s+/)[0]
+  return program ? "Authorize running '" + program + "'" : fallback
+}
+
+if (typeof module !== "undefined") module.exports = { status, waiting, promptEvent, deviceCount, hasCue, waitForKey, holders, turnLabel, lockAction }
+
+function lockAction(code, spoke, granted) {
+  if (code === 1 || code === 2) return "show"
+  if (code === 0 && !spoke && !granted) return "hold"
+  return "cancel"
+}
