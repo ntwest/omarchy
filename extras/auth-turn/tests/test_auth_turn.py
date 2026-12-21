@@ -15,6 +15,25 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMAND = ROOT / "bin" / "auth-turn"
+LEGACY_WAITER = "/usr/local/lib/omarchy-auth-prompts/bin/auth-turn-pam"
+STANDALONE_WAITER = "/usr/local/lib/omarchy-auth-turn/bin/auth-turn-pam"
+SYSTEM_AUTH = """\
+auth required pam_faillock.so preauth silent deny=10 unlock_time=120
+-auth [success=2 default=ignore] pam_systemd_home.so
+auth [success=1 default=bad] pam_unix.so try_first_pass nullok
+auth [default=die] pam_faillock.so authfail deny=10 unlock_time=120
+auth optional pam_permit.so
+auth required pam_env.so
+auth required pam_faillock.so authsucc
+"""
+LEGACY_PAM = f"""\
+auth [success=done default=ignore] pam_exec.so quiet /usr/local/lib/remote-approval/approve-pam
+auth [success=die default=ignore] pam_exec.so quiet quiet_log /usr/local/lib/remote-approval/approve-pam --was-refused
+auth [success=1 default=ignore] pam_exec.so quiet quiet_log {LEGACY_WAITER}
+auth sufficient pam_u2f.so debug cue authfile=/etc/fido2/fido2
+auth include system-auth
+"""
+MIGRATED_PAM = LEGACY_PAM.replace(LEGACY_WAITER, STANDALONE_WAITER)
 
 
 def command_env(runtime: Path) -> dict[str, str]:
@@ -153,19 +172,12 @@ def test_waiter_matches_only_its_own_helper_and_skips_a_cancelled_request() -> N
     assert (unit.nr, unit.peer, unit.uid) == (2, 500, 1000)
 
 
-def test_current_pam_accepts_only_the_standalone_waiter_path() -> None:
+def test_representative_pam_accepts_only_the_standalone_waiter_path() -> None:
     sys.path[:0] = [str(ROOT), str(ROOT / "lib")]
     import pam_waiter
 
-    current = Path("/etc/pam.d/polkit-1").read_text(encoding="utf-8")
-    system_auth = Path("/etc/pam.d/system-auth").read_text(encoding="utf-8")
-    candidate = current.replace(
-        "/usr/local/lib/omarchy-auth-prompts/bin/auth-turn-pam",
-        "/usr/local/lib/omarchy-auth-turn/bin/auth-turn-pam",
-        1,
-    )
-    assert candidate != current
-    assert pam_waiter.waiter_shape(candidate, system_auth) == "fido2+system-auth"
+    assert pam_waiter.waiter_shape(LEGACY_PAM, SYSTEM_AUTH) is None
+    assert pam_waiter.waiter_shape(MIGRATED_PAM, SYSTEM_AUTH) == "fido2+system-auth"
 
 
 def test_may_hide_accepts_the_exact_quiet_approval_lines(
@@ -175,19 +187,12 @@ def test_may_hide_accepts_the_exact_quiet_approval_lines(
     sys.path[:0] = [str(ROOT), str(ROOT / "lib")]
     from auth_turn.polkit import system_checks
 
-    current = Path("/etc/pam.d/polkit-1").read_text(encoding="utf-8")
-    system_auth = Path("/etc/pam.d/system-auth").read_text(encoding="utf-8")
-    candidate = current.replace(
-        "/usr/local/lib/omarchy-auth-prompts/bin/auth-turn-pam",
-        "/usr/local/lib/omarchy-auth-turn/bin/auth-turn-pam",
-        1,
-    )
     monkeypatch.setattr(system_checks, "quickshell_patched", lambda _: True)
     monkeypatch.setattr(system_checks, "helper_sandbox_problems", list)
     assert system_checks.may_hide(
-        candidate,
+        MIGRATED_PAM,
         local=tmp_path,
-        system_auth=system_auth,
+        system_auth=SYSTEM_AUTH,
     ) == (True, "")
 
 
@@ -199,16 +204,9 @@ def test_may_hide_rejects_near_miss_approval_lines(
     import pam_edit
     from auth_turn.polkit import system_checks
 
-    current = Path("/etc/pam.d/polkit-1").read_text(encoding="utf-8")
-    system_auth = Path("/etc/pam.d/system-auth").read_text(encoding="utf-8")
-    candidate = current.replace(
-        "/usr/local/lib/omarchy-auth-prompts/bin/auth-turn-pam",
-        "/usr/local/lib/omarchy-auth-turn/bin/auth-turn-pam",
-        1,
-    )
     approval = next(
         line
-        for line in candidate.splitlines()
+        for line in MIGRATED_PAM.splitlines()
         if pam_edit.APPROVE_PAM in line and "--was-refused" not in line
     )
     monkeypatch.setattr(system_checks, "quickshell_patched", lambda _: True)
@@ -221,8 +219,8 @@ def test_may_hide_rejects_near_miss_approval_lines(
     )
     for near_miss in near_misses:
         may_hide, _ = system_checks.may_hide(
-            candidate.replace(approval, near_miss, 1),
+            MIGRATED_PAM.replace(approval, near_miss, 1),
             local=tmp_path,
-            system_auth=system_auth,
+            system_auth=SYSTEM_AUTH,
         )
         assert not may_hide
