@@ -34,11 +34,47 @@ Item {
   property string currentMessage: ""
   property var expected: []
   property var flowLabels: new WeakMap()
+  readonly property string reasonReader: decodeURIComponent(String(Qt.resolvedUrl("reason_processes.py")).replace(/^file:\/\//, ""))
+  Process {
+    id: reasonScan
+    command: ["python3", "-I", root.reasonReader]
+    property var batch
+    stdout: StdioCollector { id: reasonRows; waitForEnd: true }
+    onExited: function(code) {
+      if (batch === root.expected)
+        root.expected = PolkitModel.refreshReasons(batch, code === 0 ? PolkitModel.processRows(reasonRows.text) : [], Date.now())
+      batch = null
+    }
+  }
   Timer {
     running: root.expected.length > 0
     repeat: true
     interval: 1000
-    onTriggered: root.expected = PolkitModel.pendingReasons(root.expected, Date.now())
+    onTriggered: {
+      if (reasonScan.running) return
+      reasonScan.batch = root.expected
+      reasonScan.running = true
+    }
+  }
+  Component {
+    id: reasonCheck
+    Process {
+      required property var request
+      required property var entry
+      required property string message
+      command: ["python3", "-I", root.reasonReader]
+      stdout: StdioCollector { id: checkRows; waitForEnd: true }
+      Component.onCompleted: running = true
+      onExited: function(code) {
+        if (code === 0 && request && !request.isCompleted
+            && PolkitModel.stillWaiting(entry, PolkitModel.processRows(checkRows.text), message)) {
+          root.flowLabels.set(request, entry.label)
+          if (request === root.begunFlow && !root.dismissed && root.driveDevice === "")
+            root.currentLabel = entry.label
+        }
+        destroy()
+      }
+    }
   }
   property string currentLabel: ""
   // The coding agent a prompt comes from ({ mark, name, light }), whose icon
@@ -332,6 +368,8 @@ Item {
       var match = PolkitModel.takeReason(expected, currentMessage, Date.now())
       expected = match.remaining
       flowLabels.set(begunFlow, match.label)
+      if (match.check)
+        reasonCheck.createObject(root, { request: begunFlow, entry: match.check, message: currentMessage })
     }
     currentLabel = flowLabels.get(begunFlow)
     findRequester()

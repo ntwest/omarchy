@@ -106,31 +106,78 @@ function matchesProgram(shown, want) {
 // this prompt is that one: pkexec running the program it named, before the
 // label went stale. Empty otherwise.
 function expectedLabel(message, expected, nowMs) {
-  if (!expected || !expected.label || nowMs >= expected.until) return ""
+  if (!expected || !expected.label || (!expected.id && nowMs >= expected.until)) return ""
   return matchesProgram(promptProgram(message), String(expected.program || "")) ? String(expected.label) : ""
 }
 
 function pendingReasons(entries, nowMs) {
-  return entries.filter(entry => entry.until > nowMs)
+  return entries.filter(entry => entry.id || entry.until > nowMs)
 }
 
 function queueReason(entries, program, label, nowMs) {
   var live = pendingReasons(entries, nowMs)
   if (!program || !label) return live
-  return live.concat([{ program, label, until: nowMs + 60000 }]).slice(-64)
+  return live.concat([{ program, label, since: nowMs, until: nowMs + 60000 }]).slice(-64)
+}
+
+function processRows(text) {
+  try {
+    var rows = JSON.parse(text)
+    if (Array.isArray(rows)) return rows.filter(row => row && typeof row.program === "string"
+      && typeof row.id === "string" && /^\d+:\d+$/.test(row.id) && Number.isFinite(row.started))
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  return []
+}
+
+// Compare full argv here. The shortened prompt is only for matching a flow.
+function matchingProcesses(entry, rows) {
+  function bareMatch(full, bare) {
+    if (!full.startsWith("/") || bare.startsWith("/")) return false
+    var suffix = "/" + bare.replace(/^\.\//, "")
+    return full.endsWith(suffix) && !full.slice(0, -suffix.length).includes(" ")
+  }
+  return rows.filter(row => row.program === entry.program
+    || bareMatch(row.program, entry.program) || bareMatch(entry.program, row.program))
+}
+
+function refreshReasons(entries, rows, nowMs) {
+  var live = []
+  for (var entry of pendingReasons(entries, nowMs)) {
+    var matches = matchingProcesses(entry, rows)
+    if (!matches.length && !entry.id) {
+      live.push(entry)
+      continue
+    }
+    if (matches.length !== 1) continue
+    var proc = matches[0]
+    // Allow two clock ticks for the rounding of /proc/uptime and starttime.
+    if (entry.id ? entry.id !== proc.id : proc.started < entry.since - 20) continue
+    live.push(entry.id ? entry : { program: entry.program, label: entry.label, id: proc.id })
+  }
+  return live
+}
+
+function stillWaiting(entry, rows, message) {
+  var shown = promptProgram(message)
+  var matches = rows.filter(row => matchesProgram(shown, row.program))
+  return matches.length === 1 && matches[0].id === entry.id
+    && matchingProcesses(entry, matches).length === 1
 }
 
 // Prompt order is not caller identity. Drop every ambiguous match together
 // so a second identical prompt cannot inherit one of the discarded reasons.
 function takeReason(entries, message, nowMs) {
   var remaining = []
-  var labels = []
+  var reasons = []
   for (var entry of pendingReasons(entries, nowMs)) {
     var label = expectedLabel(message, entry, nowMs)
-    if (label) labels.push(label)
+    if (label) reasons.push(entry)
     else remaining.push(entry)
   }
-  return { remaining, label: labels.length === 1 ? labels[0] : "" }
+  var match = reasons.length === 1 ? reasons[0] : null
+  return { remaining, label: match && !match.id ? match.label : "", check: match?.id ? match : null }
 }
 
 // Parse requester.py output ("<mark>\t<display name>\t<0|1>"); null otherwise.
@@ -186,6 +233,9 @@ if (typeof module !== "undefined") {
     expectedLabel: expectedLabel,
     queueReason,
     takeReason,
+    processRows,
+    refreshReasons,
+    stillWaiting,
     parseRequester: parseRequester
   }
 }

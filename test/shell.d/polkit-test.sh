@@ -132,6 +132,26 @@ assertEqual(
 // program once, within its minute; any other prompt keeps its own.
 const pacman = "Authentication is needed to run `/usr/bin/pacman' as the super user"
 {
+  const proc = { id: '54:193', started: 1050, program: '/usr/bin/pacman' }
+  const reused = { ...proc, id: '54:200' }
+  const start = polkit.queueReason([], 'pacman', 'Inspect packages', 1000)
+  const scan = polkit.refreshReasons
+  assertEqual(scan(start, [], 61000).length, 0, 'an orphan still expires in one minute')
+  assertEqual(scan(start, [{...proc, started: 500}], 2000).length, 0, 'ignore a process older than expect')
+  assertEqual(scan(start, [proc, reused], 2000).length, 0, 'two identical processes cannot claim a reason')
+  let waiting = start
+  for (let t = 2000; t <= 121000; t += 1000) waiting = scan(waiting, [proc], t)
+  const result = polkit.takeReason(waiting, pacman, 121100)
+  assertEqual(result.label, '', 'do not publish a retained reason before rechecking')
+  assertEqual(result.check.label, 'Inspect packages', 'two minutes in a live queue retain the reason')
+  assert(polkit.stillWaiting(result.check, [proc], pacman), 'same PID and start time verify the flow')
+  assert(!polkit.stillWaiting(result.check, [reused], pacman), 'PID reuse before display fails verification')
+  assert(!polkit.stillWaiting(result.check, [proc, reused], pacman), 'another matching process makes display ambiguous')
+  assertEqual(scan(waiting, [], 121200).length, 0, 'a cancelled process loses its reason')
+  assertEqual(scan(waiting, [reused], 121200).length, 0, 'a replacement process cannot inherit the reason')
+  assertEqual(polkit.processRows('garbage').length, 0, 'invalid process output cannot authorize a label')
+}
+{
   const first = polkit.queueReason([], 'pacman', 'Install packages', 0)
   const both = polkit.queueReason(first, '/usr/bin/true', 'Check access', 100)
   const other = polkit.takeReason(both, "Authentication is needed to run `/usr/bin/true' as the super user", 200)
