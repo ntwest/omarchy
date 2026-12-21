@@ -2,12 +2,15 @@
 function keyQueues(report) {
   var devices = {}
   for (var line of report.split("\n")) {
-    var match = /^\/dev\/(hidraw\d+): (holder|waiter) PID ([1-9]\d*) \(polkit-agent-he\)$/.exec(line)
+    var match = /^\/dev\/(hidraw\d+): (holder|waiter) PID ([1-9]\d*) \((.+)\)$/.exec(line)
     if (!match) continue
     var key = match[1]
     if (!devices[key]) devices[key] = { waiters: {} }
-    if (match[2] === "holder") devices[key].holder = match[3]
-    else devices[key].waiters[match[3]] = true
+    if (match[2] === "holder") {
+      devices[key].holder = match[3]
+      devices[key].owner = /^[A-Za-z0-9_.+-]{1,15}$/.test(match[4]) ? match[4] : "unknown"
+    }
+    else if (match[4] === "polkit-agent-he") devices[key].waiters[match[3]] = true
   }
   var queues = []
   for (var node of Object.keys(devices).sort()) {
@@ -15,7 +18,7 @@ function keyQueues(report) {
     if (!device.holder) continue
     delete device.waiters[device.holder]
     var count = Object.keys(device.waiters).length
-    if (count) queues.push({ node: node, count: count })
+    if (count) queues.push({ node: node, count: count, owner: device.owner })
   }
   return queues
 }

@@ -707,7 +707,9 @@ Item {
           visible: root.earlierKeyRequest
           textFormat: Text.PlainText
           text: root.queues.map(function(queue) {
-            return queue.node + " · " + I18n.t("polkit.keyBusy").replace("%1", queue.count)
+            var busy = queue.owner === "polkit-agent-he" || queue.owner === "unknown"
+              ? I18n.t("polkit.keyBusy") : I18n.t("polkit.keyHolder").replace("%2", queue.owner)
+            return queue.node + " · " + busy.replace("%1", queue.count)
           }).join("\n")
           width: parent.width
           wrapMode: Text.Wrap
