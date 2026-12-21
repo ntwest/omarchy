@@ -118,13 +118,21 @@ Item {
     secondsLeft = showTouchTimer ? 30 : 0
   }
   onShowTouchTimerChanged: resetTouchTimer()
+  // A quick PAM cue should go straight to the key. A known blocker wins immediately.
+  Timer { id: clockGrace; interval: 600 }
+  function beginKeyScan() {
+    if (watchKey) clockGrace.restart()
+    else clockGrace.stop()
+  }
   onWatchKeyChanged: {
+    beginKeyScan()
     keyHolders = []
     keyLocks.generation++
     queues = []
     keyCount = -1
   }
   onRequestSerialChanged: {
+    beginKeyScan()
     keyHolders = []
     queues = []
     keyCount = -1
@@ -638,7 +646,7 @@ Item {
         anchors.verticalCenterOffset: touchTime.visible ? -Style.space(8) : 0
         width: Math.round(root.fieldHeight * 0.7)
         height: width
-        visible: root.touchMode
+        visible: root.touchMode && (!root.keyPending || root.earlierKeyRequest || root.turn?.report?.place > 1 || !clockGrace.running)
         text: root.earlierKeyRequest || root.keyPending ? "\uf017" : root.securityKeyMode ? "\ueb11" : "\udb80\ude37"
         fontFamily: root.fontFamily
         fontSize: Math.round(root.fieldHeight * 0.7)
