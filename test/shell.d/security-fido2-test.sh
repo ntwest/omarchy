@@ -62,7 +62,21 @@ cat >"$test_tmp/locks" <<EOF_LOCKS
 EOF_LOCKS
 sed -e "s|/dev/hidraw|$test_tmp/hidraw|g" -e "s|/sys/class/hidraw/|$test_tmp/|g" \
   -e "s|/proc/|$test_tmp/|g" "$setup" >"$test_tmp/locks.sh"
+
+for pid in 101 102 105; do
+  mkdir -p "$test_tmp/$pid/fd"
+  ln -s -- "$test_tmp/hidraw0" "$test_tmp/$pid/fd/3"
+done
+ln -s -- "$test_tmp/hidraw0" "$test_tmp/105/fd/4"
+printf 'browser\n' >"$test_tmp/105/comm"
 locks=$(bash "$test_tmp/locks.sh" --locks)
+extra=$(grep 'open PID' <<<"$locks")
+[[ $extra == "$test_tmp/hidraw0: open PID 105 (browser), no visible flock for this process" ]] ||
+  fail "only the extra opener appears, once per process" "$locks"
+pass "only the extra opener appears, once per process"
+: >"$test_tmp/locks"
+openers=$(bash "$test_tmp/locks.sh" --locks)
+[[ $openers == *"open PID 105"* ]] || fail "show openers without any locks" "$openers"
 [[ $locks == *"holder PID 101"*"waiter PID 102"* && $locks != *"PID 103"* && $locks != *"PID 104"* ]] ||
   fail "FIDO2 locks distinguish holders and waiters on the matching device" "$locks"
 pass "FIDO2 locks distinguish holders and waiters on the matching device"

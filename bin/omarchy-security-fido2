@@ -10,6 +10,23 @@ set -o pipefail
 authdir=/etc/fido2
 authfile=/etc/fido2/fido2
 
+# Some clients open hidraw without flock. Report only what we can observe:
+# the descriptors and the locks are separate snapshots.
+show_fido2_openers() {
+  local node=$1 rows=$2 process pid fd name
+  for process in /proc/[0-9]*; do
+    [[ -d $process && -O $process && -x $process/fd ]] || continue
+    pid=${process##*/}
+    [[ $'\n'$rows$'\n' == *" $pid"$'\n'* ]] && continue
+    for fd in "$process"/fd/*; do
+      [[ -L $fd && $fd -ef $node ]] || continue
+      read -r name 2>/dev/null <"$process/comm" || name=unknown
+      printf '%s: open PID %s (%q), no visible flock for this process\n' "$node" "$pid" "$name"
+      break
+    done
+  done
+}
+
 # Read the cached HID descriptor instead of probing a key during authentication.
 show_fido2_locks() {
   local node descriptor numbers major minor inode id rows role pid name found=false
@@ -28,6 +45,7 @@ show_fido2_locks() {
       $2 == "FLOCK" && $6 == id { print "holder", $5 }
       $2 == "->" && $3 == "FLOCK" && $7 == id { print "waiter", $6 }
     ' /proc/locks) || return 1
+    show_fido2_openers "$node" "$rows"
     if [[ -z $rows ]]; then
       echo "$node: no visible flock"
       continue
