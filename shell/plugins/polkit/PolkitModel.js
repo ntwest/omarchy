@@ -64,7 +64,7 @@ function fingerprintConfiguredFromPamConfig(raw) {
 }
 
 function securityKeyConfiguredFromPamConfig(raw) {
-  return /^\s*auth\s.*pam_u2f\.so/m.test(String(raw || ""))
+  return String(raw || "").split("\n").some(line => /^\s*-?auth\s+.*\bpam_u2f\.so(?:\s|$)/.test(line.split("#")[0]))
 }
 
 // pkexec's prompt, with its command line between a backtick and a quote. The

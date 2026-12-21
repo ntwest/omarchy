@@ -6,6 +6,28 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
 run_node_test <<'JS'
 const polkit = requireFromRoot('shell/plugins/polkit/PolkitModel.js')
+const turns = requireFromRoot('shell/plugins/polkit/TurnModel.js')
+assert(turns.status('{"state":"turn","pinRetries":0}').retries === 0, 'zero retries is distinct from unknown')
+assert(turns.status('{"state":"turn","pinRetries":"1"}').retries === -1, 'do not infer retries from strings')
+assert(turns.status('{"state":"waiting","pinRetries":3}').retries === -1, 'waiting requests have no PIN count')
+assert(!turns.status('bad json'), 'ignore broken companion messages')
+const list = JSON.stringify({ entries: [
+  { state: 'turn', token: 'auth-a' }, { state: 'waiting', requester: 'ssh' },
+  { state: 'waiting', requester: 'cancelled', cancel_requested: true }
+] })
+assertEqual(turns.waiting(list, 'auth-a').join(), 'ssh', 'only live queued requests appear')
+assert(!turns.waiting(list, 'auth-b').length, 'a previous queue cannot identify this prompt')
+assertEqual(turns.promptEvent('Password:', '', true, true), 'key-fallback', 'track a password before a cue')
+assertEqual(turns.promptEvent('Please enter the PIN:', '', true, true), 'key-cue', 'a PIN is a key interaction')
+assertEqual(turns.promptEvent('Password:', '', true, false), '', 'ignore passwords without a configured key')
+assert(turns.hasCue('-auth sufficient pam_u2f.so cue'), 'optional PAM auth can request a cue')
+assert(!turns.hasCue('auth sufficient pam_u2f.so # cue'), 'a comment cannot promise a cue')
+assert(turns.waitForKey(false, true, 1, false), 'registered hardware alone is not a touch request')
+assert(turns.waitForKey(false, false, 0, false), 'no device does not show the key')
+assert(!turns.waitForKey(false, false, 1, false), 'a no-cue stack still works with a connected key')
+assert(!turns.waitForKey(true, true, -1, false), 'a real touch cue wins over slow discovery')
+assert(turns.waitForKey(true, true, 1, true), 'a queued request cannot invite a touch')
+assertEqual(turns.deviceCount('/dev/hidraw2: a\n/dev/hidraw2: b\n/dev/hidraw4: c'), 2, 'count each device only once')
 
 const holder = '/dev/hidraw2: holder PID 101 (polkit-agent-he)'
 const older = holder + '\n/dev/hidraw2: helper PID 101 age 31s'
@@ -199,6 +221,8 @@ const cancelledBody = agentSource.match(/function onAuthenticationRequestCancell
 const makeScope = () => {
   let cancelled = 0
   const scope = {
+    turn: null,
+    coordinate: false,
     polkitAgent: { isActive: true, flow: { message: '', cancelAuthenticationRequest: () => { cancelled += 1 } } },
     closing: false,
     dismissed: false,
@@ -245,6 +269,7 @@ const makeScope = () => {
     extractFn('driveChecked'),
     extractFn('dismissPolkit', false),
     extractFn('beginFlow'),
+    extractFn('startTurn'),
     extractFn('cancelRequest'),
     succeededBody,
     cancelledBody,

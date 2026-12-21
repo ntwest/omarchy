@@ -7,6 +7,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "PolkitModel.js" as PolkitModel
+import "TurnModel.js" as TurnModel
 
 Item {
   id: root
@@ -43,8 +44,54 @@ Item {
   property bool requesterPending: false
   property int requestSerial: 0
   property double requestStarted: 0
+  readonly property bool coordinate: Commons.Color.pick("polkit.auth-turn", "off") === "on"
+  property var companion: null
+  readonly property var turn: companion && companion.flow === polkitAgent.flow && !companion.ended && driveDevice === "" ? companion : null
+  Component {
+    id: turnComponent
+    AuthTurn {
+      id: session
+      executable: "/usr/local/lib/omarchy-auth-turn/bin/omarchy-auth-turn"
+      onCancelled: {
+        if (root.turn === session && !root.dismissed) root.cancelRequest()
+      }
+      onStopped: {
+        if (root.companion === session) root.companion = null
+        session.destroy()
+      }
+    }
+  }
+
+  function startTurn(flow) {
+    if (!coordinate || !flow?.cookie || turn) return
+    companion = turnComponent.createObject(root, {
+      flow: flow, cookie: String(flow.cookie), label: authorizationLabel(currentMessage)
+    })
+    if (turn) turn.observe(currentPrompt, currentSupplementary, responseRequired, securityKeyConfigured, failed)
+  }
   readonly property bool watchKey: touchMode && securityKeyMode && driveDevice === ""
+  property bool expectsCue: false
+  property int keyCount: -1
+  readonly property bool queued: turn?.report?.state === "waiting"
+  readonly property bool keyPending: queued || (watchKey && TurnModel.waitForKey(securityKeyCued, expectsCue, keyCount, queued))
+  readonly property bool inspectKeys: watchKey || (turn !== null && securityKeyConfigured && responseRequired && dialogVisible)
   property var queues: []
+  readonly property string turnHint: {
+    if (!turn || !dialogVisible) return ""
+    var report = turn.report
+    if (queued && report.place > 0) return I18n.t("polkit.queuePlace").replace("%1", report.place)
+    if (responseRequired && PolkitModel.promptLooksPin(currentPrompt) && !submitted && !errorFlash
+        && !turn.pinSent && keyCount === 1 && report && report.retries >= 0) {
+      if (report.retries === 0) return I18n.t("polkit.pinBlocked")
+      if (report.retries === 1) return I18n.t("polkit.lastPin")
+      return I18n.t("polkit.pinTries").replace("%1", report.retries)
+    }
+    if (turn.fallback && !turn.cue && responseRequired && /^password\s*:?\s*$/i.test(currentPrompt))
+      return keyCount === 0 ? I18n.t("polkit.noKey") : I18n.t("polkit.noCue")
+    if (turn.waiting.length)
+      return I18n.t("polkit.queueNext").replace("%1", turn.waiting.length).replace("%2", function() { return turn.waiting[0] })
+    return ""
+  }
   readonly property bool earlierKeyRequest: queues.length > 0 && !queues[0].open
   // PAM owns the timeout. This optional visual reminder never ends a flow.
   readonly property bool showTouchTimer: watchKey && securityKeyCued && !earlierKeyRequest
@@ -59,9 +106,11 @@ Item {
   onWatchKeyChanged: {
     keyLocks.generation++
     queues = []
+    keyCount = -1
   }
   onRequestSerialChanged: {
     queues = []
+    keyCount = -1
     resetTouchTimer()
   }
   readonly property url agentMarkSource: {
@@ -143,6 +192,7 @@ Item {
   }
 
   function loadPamConfig(raw) {
+    expectsCue = TurnModel.hasCue(raw)
     fingerprintConfigured = PolkitModel.fingerprintConfiguredFromPamConfig(raw)
     securityKeyConfigured = PolkitModel.securityKeyConfiguredFromPamConfig(raw)
   }
@@ -185,6 +235,7 @@ Item {
     responseRequired = !!flow.isResponseRequired
     responseVisible = !!flow.responseVisible
     failed = !!flow.failed
+    if (turn) turn.observe(currentPrompt, currentSupplementary, responseRequired, securityKeyConfigured, failed)
 
     if (responseRequired) submitted = false
   }
@@ -246,6 +297,7 @@ Item {
     currentLabel = PolkitModel.expectedLabel(currentMessage, expected, Date.now())
     if (currentLabel !== "") expected = null
     findRequester()
+    startTurn(polkitAgent.flow)
     Qt.callLater(refocus)
   }
 
@@ -305,6 +357,7 @@ Item {
     // message that doesn't change isn't signaled: go straight to the key.
     submitted = !(securityKeyCued && PolkitModel.promptLooksPin(currentPrompt))
     errorFlash = false
+    if (turn) turn.pinSent = PolkitModel.promptLooksPin(currentPrompt)
     flow.submit(passwordInput.text)
     passwordInput.text = ""
     keyCatcher.forceActiveFocus()
@@ -313,6 +366,7 @@ Item {
   function cancelRequest() {
     var flow = polkitAgent.flow
     var hadDrive = driveDevice !== ""
+    if (!hadDrive && turn) turn.send("cancel")
     driveDevice = ""
     if (!hadDrive && polkitAgent.isActive) dismissed = true
     resetSnapshot()
@@ -359,15 +413,17 @@ Item {
     command: ["omarchy-security-fido2", "--locks"]
     stdout: StdioCollector { id: lockReport; waitForEnd: true }
     onExited: (code) => {
-      if (root.watchKey && serial === root.requestSerial && generation === startedGeneration)
-        root.queues = code === 0 ? PolkitModel.keyQueues(lockReport.text, (Date.now() - root.requestStarted) / 1000) : []
+      if (!root.inspectKeys || serial !== root.requestSerial || generation !== startedGeneration) return
+      root.keyCount = code === 0 ? TurnModel.deviceCount(lockReport.text) : -1
+      root.queues = code === 0 && root.watchKey ? PolkitModel.keyQueues(lockReport.text, (Date.now() - root.requestStarted) / 1000) : []
     }
   }
 
   Timer {
     interval: 1000
     repeat: true
-    running: root.watchKey
+    running: root.inspectKeys
+    triggeredOnStart: true
     onTriggered: {
       if (root.secondsLeft > 0)
         root.secondsLeft = Math.max(0, 30 - Math.floor((Date.now() - root.cueTime) / 1000))
@@ -469,6 +525,7 @@ Item {
 
     function onAuthenticationFailed() {
       root.syncFromFlow()
+      if (root.turn) root.turn.send("restart")
       root.triggerFailureFeedback()
     }
 
@@ -477,6 +534,7 @@ Item {
     }
 
     function onAuthenticationRequestCancelled() {
+      if (root.turn && !root.dismissed) root.turn.send("cancel")
       root.dismissPolkit()
     }
   }
@@ -552,7 +610,7 @@ Item {
         width: Math.round(root.fieldHeight * 0.7)
         height: width
         visible: root.touchMode
-        text: root.earlierKeyRequest ? "\uf017" : root.securityKeyMode ? "\ueb11" : "\udb80\ude37"
+        text: root.earlierKeyRequest || root.keyPending ? "\uf017" : root.securityKeyMode ? "\ueb11" : "\udb80\ude37"
         fontFamily: root.fontFamily
         fontSize: Math.round(root.fieldHeight * 0.7)
         color: root.errorFlash ? Commons.Color.polkit.textError : root.accent
@@ -692,7 +750,7 @@ Item {
       width: {
         var labelWidth = Math.max(labelMetrics.advanceWidth, labelMetrics.boundingRect.width)
         var programWidth = root.labelProgram !== "" ? Math.max(programMetrics.advanceWidth, programMetrics.boundingRect.width) : 0
-        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, root.queues.length ? keyWarning.lineWidth : 0)) + Style.space(24) + markSpace
+        var naturalWidth = Math.ceil(Math.max(labelWidth, programWidth, keyWarning.lineWidth)) + Style.space(24) + markSpace
         return panel.width > 0 ? Math.min(naturalWidth, Math.max(0, panel.width - Style.gapsOut * 2)) : naturalWidth
       }
       height: Math.max(Style.space(28), justificationLines.implicitHeight + Style.space(root.labelProgram !== "" ? 16 : 10))
@@ -747,15 +805,15 @@ Item {
         Text {
           id: keyWarning
           readonly property real lineWidth: Math.max(...text.split("\n").map(function(line) { return warningMetrics.advanceWidth(line) }))
-          visible: root.queues.length > 0
+          visible: text !== ""
           textFormat: Text.PlainText
-          text: root.queues.slice(0, 2).map(function(queue) {
+          text: (root.turnHint ? [root.turnHint] : []).concat(root.queues.slice(0, 2).map(function(queue) {
             if (queue.older) return queue.label + " · " + I18n.t("polkit.keyOlder")
             if (queue.open) return queue.label + " · " + I18n.t("polkit.keyOpen").replace("%1", queue.open)
             var busy = queue.owner === "polkit-agent-he" || queue.owner === "unknown"
               ? I18n.t("polkit.keyBusy") : I18n.t("polkit.keyHolder").replace("%2", queue.owner)
             return queue.label + " · " + busy.replace("%1", queue.count)
-          }).join("\n") + (root.queues.length > 2 ? "\n+" + (root.queues.length - 2) : "")
+          })).join("\n") + (root.queues.length > 2 ? "\n+" + (root.queues.length - 2) : "")
           width: parent.width
           maximumLineCount: 4
           elide: Text.ElideRight
