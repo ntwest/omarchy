@@ -47,7 +47,8 @@ Item {
   readonly property bool coordinate: Commons.Color.userShellValues["polkit.auth-turn"] === "on"
   property var begunFlow: null
   Timer { id: inputGuard; interval: 400; onTriggered: passwordInput.text = "" }
-  property var companion: null
+  property var sessions: []
+  readonly property var companion: sessions.find(s => s.flow === polkitAgent.flow && !s.ended) || null
   readonly property var turn: companion && companion.flow === polkitAgent.flow && !companion.ended && driveDevice === "" ? companion : null
   Component {
     id: turnComponent
@@ -58,7 +59,7 @@ Item {
         if (root.turn === session && !root.dismissed) root.cancelRequest()
       }
       onStopped: {
-        if (root.companion === session) root.companion = null
+        root.sessions = root.sessions.filter(s => s !== session)
         session.destroy()
       }
     }
@@ -66,9 +67,10 @@ Item {
 
   function startTurn(flow) {
     if (!coordinate || !flow?.cookie || turn) return
-    companion = turnComponent.createObject(root, {
+    var created = turnComponent.createObject(root, {
       flow: flow, cookie: String(flow.cookie), label: TurnModel.turnLabel(PolkitModel.promptProgram(currentMessage), authorizationLabel(currentMessage))
     })
+    if (created) sessions = sessions.concat([created])
     if (turn) turn.observe(currentPrompt, currentSupplementary, responseRequired, securityKeyConfigured, failed)
   }
   readonly property bool watchKey: touchMode && securityKeyMode && driveDevice === ""
